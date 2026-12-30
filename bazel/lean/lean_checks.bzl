@@ -140,3 +140,75 @@ def lean_export(name, roots, deps):
         cmd = "$(execpath :%s) > $@ && test -s $@" % runner,
         tags = ["manual"],
     )
+
+def _selected_export_runner(ctx):
+    files = _runtime_files(ctx)
+    module = ctx.attr.module
+    if "imports/" + module.replace(".", "/") + ".olean" not in files:
+        fail("No matching compiled module for " + module)
+    script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    ctx.actions.write(script, """#!/usr/bin/env bash
+set -euo pipefail
+runfiles=$(cd "$0.runfiles" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cp "$runfiles/%s" "$scratch/Main.lean"
+cp "$runfiles/%s" "$scratch/Export.lean"
+readarray -t declarations < "$runfiles/%s"
+cd "$scratch"
+export LEAN_PATH="$runfiles/imports:$PWD"
+export LEAN_NUM_THREADS=2 LEAN_ABORT_ON_PANIC=1 LC_ALL=C
+lean='%s'
+export PATH="${lean%%/*}:$PATH"
+"$lean" -o Export.olean Export.lean
+"$lean" --run Main.lean '%s' -- "${declarations[@]}"
+""" % (
+        _runfile_path(ctx, ctx.file.main),
+        _runfile_path(ctx, ctx.file.support),
+        _runfile_path(ctx, ctx.file.declarations),
+        ctx.attr.local_lean or LEAN,
+        module,
+    ), is_executable = True)
+    return [DefaultInfo(
+        executable = script,
+        runfiles = ctx.runfiles(
+            files = [ctx.file.main, ctx.file.support, ctx.file.declarations],
+            root_symlinks = {p: f for p, f in files.items() if p.startswith("imports/")},
+        ),
+    )]
+
+_lean_selected_export_runner = rule(
+    implementation = _selected_export_runner,
+    executable = True,
+    attrs = {
+        "module": attr.string(mandatory = True),
+        "main": attr.label(mandatory = True, allow_single_file = [".lean"]),
+        "support": attr.label(mandatory = True, allow_single_file = [".lean"]),
+        "declarations": attr.label(mandatory = True, allow_single_file = True),
+        "deps": _attrs["deps"],
+        "local_lean": _attrs["local_lean"],
+        "_cache": _attrs["_cache"],
+    },
+)
+
+def lean_selected_export(name, module, main, support, declarations, deps, local_lean):
+    """Export explicitly requested declarations from Bazel-built Lean artifacts."""
+    runner = name + "_runner"
+    _lean_selected_export_runner(
+        name = runner,
+        module = module,
+        main = main,
+        support = support,
+        declarations = declarations,
+        deps = deps,
+        local_lean = local_lean,
+        tags = ["manual"],
+    )
+    native.genrule(
+        name = name,
+        tools = [":" + runner],
+        outs = [name + ".out"],
+        cmd = "$(execpath :%s) > $@ && test -s $@" % runner,
+        # The exporter uses a verified host Lean prefix, not a worker path.
+        tags = ["manual", "no-remote"],
+    )

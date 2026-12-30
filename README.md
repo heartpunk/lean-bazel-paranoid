@@ -79,3 +79,18 @@ portable binary's SHA-256. One-time validation can require uncached remote
 execution with `require-uncached-remote-replay`; this also checks that the
 native patched checker accepts the exact downloaded export in Bubblewrap.
 The ordinary independent Lake receipt comparison remains in force.
+
+### Reports and selected exports
+
+The paper profile also exposes the elaboration-time report outputs
+(`//:reports`) and the first-party PaperLib helper launcher
+(`//:paperlib`). Report text is a declared artifact of its Lean compilation
+action, not a second proof build. The helper runs through Bazel's executable
+target with explicit project and standalone artifact roots.
+
+`lean_selected_export` is for consumers with an explicit declaration
+inventory and pinned external exporter sources. It uses the same closed
+Lean artifact runfile interface as the existing export rule, compiles the
+supplied exporter support source, and emits the selected export. Its host
+Lean runtime is explicit and the export action is local-only; no dependency
+on a path absent from the remote image is implied.

@@ -213,7 +213,7 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
                 )
     rules = [
         'load("//bazel/lean:defs.bzl", "lean_module")',
-        'load("//bazel/lean:lean_checks.bzl", "lean_export", "lean_check_test")',
+        'load("//bazel/lean:lean_checks.bzl", "lean_export", "lean_check_test", "lean_check_runner")',
         'load("//bazel/lean:replay.bzl", "lean_paranoid")',
     ]
     seen = set()
@@ -247,10 +247,12 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         flags = ["-DwarningAsError=true"] if paper_options is not None and package == libraries[0][1] else []
         deps = [":" + d for d in sorted(local)]
         private = sorted(d for d in local if local[d])
+        report = package == "formalized-papers-checks" and name != "checks.CI"
+        report_arg = ", report=True" if report else ""
         rules.append(
             f'lean_module(name={name!r}, module_name={name!r}, src="{stem}.lean", '
             f"package_name={package!r}, options={options!r}, legacy={not MODULE.search(source)!r}, "
-            f"transitive_imports=True, deps={deps!r}, private_imports={private!r}, worker={worker!r}, flags={flags!r})"
+            f"transitive_imports=True, deps={deps!r}, private_imports={private!r}, worker={worker!r}, flags={flags!r}{report_arg})"
         )
 
     for name in roots:
@@ -276,6 +278,8 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         if not checks or ":checks.CI" not in checks:
             raise ValueError("missing paper checks")
         rules.append(f'filegroup(name="checks", srcs={checks!r})')
+        reports = [name for name in checks if name != ":checks.CI"]
+        rules.append(f'filegroup(name="reports", srcs={reports!r}, output_group="report")')
         audits = []
         for start in range(0, len(roots), 12):
             batch = roots[start:start + 12]
@@ -286,6 +290,7 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
                 rules.append(f'lean_check_test(name={name!r}, src="checks/CI.lean", deps={inputs!r}, check_args={args!r}, local_lean={local_lean!r})')
                 audits.append(":" + name)
         rules.append(f'test_suite(name="audit", tests={audits!r})')
+        rules.append(f'lean_check_runner(name="paperlib", src="checks/CI.lean", deps=[":checks.CI"], local_lean={local_lean!r})')
     rules.append(f'lean_export(name="portable", roots={sources!r}, deps={deps!r})')
     if not worker or patched_nanoda:
         nanoda = ', nanoda="//bazel/lean:nanoda_bin"' if patched_nanoda else ""
