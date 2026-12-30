@@ -1,0 +1,65 @@
+import contextlib
+import copy
+import io
+import unittest
+
+from remote_verdict import KERNELS, verify
+
+WORKER = "/nix/store/worker-lean"
+PATCHED = "patched-digest"
+EXPORT = "export-digest"
+
+
+def fixture():
+    rows = [
+        {"mnemonic": "LeanModule", "runner": "remote"},
+        {"mnemonic": "Genrule", "targetLabel": "//:portable", "runner": "remote"},
+    ]
+    for name, binary in KERNELS.items():
+        inputs = [{"path": "out/portable.ndjson", "digest": {"hash": EXPORT}}]
+        command = [WORKER + "/bin/" + binary]
+        if name == "nanoda":
+            command = ["bazel/lean/nanoda_bin"]
+            inputs.append({"path": command[0], "digest": {"hash": PATCHED}})
+        rows.append({"mnemonic": "LeanReplay", "targetLabel": "//:replay_" + name,
+                     "runner": "remote", "inputs": inputs, "commandArgs": command})
+    return rows
+
+
+class RemoteVerdict(unittest.TestCase):
+    def check(self, rows, force=True):
+        with contextlib.redirect_stdout(io.StringIO()):
+            verify(rows, PATCHED, WORKER, 1, force)
+
+    def test_complete(self):
+        self.check(fixture())
+
+    def test_local_or_cache_cannot_satisfy_uncached(self):
+        for runner in ("local", "remote cache hit"):
+            rows = fixture()
+            rows[2]["runner"] = runner
+            with self.assertRaises(ValueError):
+                self.check(rows)
+            if runner == "remote cache hit":
+                self.check(rows, False)
+
+    def test_independent_checker_and_same_export_required(self):
+        rows = fixture()
+        duplicate = copy.deepcopy(rows)
+        duplicate[-1]["targetLabel"] = duplicate[-2]["targetLabel"]
+        with self.assertRaises(ValueError):
+            self.check(duplicate)
+        rows[-1]["inputs"][0]["digest"]["hash"] = "other"
+        with self.assertRaises(ValueError):
+            self.check(rows)
+
+    def test_patched_executable_required(self):
+        rows = fixture()
+        nanoda = next(r for r in rows if r.get("targetLabel") == "//:replay_nanoda")
+        nanoda["inputs"][1]["digest"]["hash"] = "stock"
+        with self.assertRaises(ValueError):
+            self.check(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,6 +19,17 @@ on:
         description: Exact Lake declaration to mark as default in a project without defaults
         type: string
         default: ''
+      remote-replay:
+        description: Use pinned worker for Bazel compilation, export and checker actions on trusted formalized-papers builds
+        type: boolean
+        default: false
+      require-uncached-remote-replay:
+        description: Validate actual remote execution of all checker targets and compare portable Nanoda with native patched Nanoda
+        type: boolean
+        default: false
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -32,8 +43,10 @@ jobs:
   bazel:
     env:
       MODE: bazel
+      REMOTE_REPLAY: ${{ inputs.remote-replay && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      REQUIRE_UNCACHED_REMOTE_REPLAY: ${{ inputs.require-uncached-remote-replay }}
     outputs:
-      receipt: ${{ steps.result.outputs.receipt }}
+      receipt: ${{ steps.result.outputs.receipt || steps.remote_result.outputs.receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -92,6 +105,25 @@ jobs:
           install -m 755 target/release/nanoda_bin "$prefix/bin/nanoda_bin"
           cmp target/release/nanoda_bin "$prefix/bin/nanoda_bin"
           sha256sum "$prefix/bin/nanoda_bin"
+
+      - name: Build portable patched Nanoda for remote checker
+        if: env.MODE == 'bazel' && env.REMOTE_REPLAY == 'true'
+        run: |
+          cd "$RUNNER_TEMP/nanoda"
+          # Same verified stock+developer patch and Cargo.lock as native.
+          rustup target add --toolchain 1.89.0 x86_64-unknown-linux-musl
+          export CARGO_HOME="$RUNNER_TEMP/nanoda-cargo"
+          cargo +1.89.0 build --release --locked --target x86_64-unknown-linux-musl --bin nanoda_bin
+          binary=target/x86_64-unknown-linux-musl/release/nanoda_bin
+          test -x "$binary"
+          readelf -l "$binary" > "$RUNNER_TEMP/nanoda-elf-programs"
+          readelf -d "$binary" > "$RUNNER_TEMP/nanoda-elf-dynamic"
+          if grep -q INTERP "$RUNNER_TEMP/nanoda-elf-programs" ||
+             grep -q NEEDED "$RUNNER_TEMP/nanoda-elf-dynamic"; then
+            echo "Expected statically linked portable checker" >&2
+            exit 1
+          fi
+          sha256sum "$binary"
 
       - name: Prepare Bubblewrap
         run: |
@@ -181,9 +213,19 @@ jobs:
 
       - name: Replay default modules and audit axioms
         id: result
+        if: env.MODE != 'bazel' || env.REMOTE_REPLAY != 'true'
         working-directory: project/${{ inputs.package-directory }}
         env:
           DECLARATION: ${{ inputs.default-declaration }}
+        run: bash "$GITHUB_WORKSPACE/infra/ci/lean-paranoid/run.sh" "$MODE"
+
+      - name: Replay all checker targets on BuildBuddy
+        id: remote_result
+        if: env.MODE == 'bazel' && env.REMOTE_REPLAY == 'true'
+        working-directory: project/${{ inputs.package-directory }}
+        env:
+          DECLARATION: ${{ inputs.default-declaration }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: bash "$GITHUB_WORKSPACE/infra/ci/lean-paranoid/run.sh" "$MODE"
 
   replay:

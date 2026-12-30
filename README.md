@@ -56,3 +56,26 @@ Lean toolchain to load the downloaded artifacts. The original direct and
 sandbox modes retain their tool selection. This is a compilation-only worker
 path: do not run worker-mode paranoid replay with a stock Nanoda image.
 The inherited six-kernel replay workflow still builds the pinned Nanoda fix.
+
+### Independent remote checker targets
+
+The Bazel DAG exposes seven separate `replay_*` targets with one shared
+`portable` export dependency; `replay` aggregates their receipts. The
+trusted formalized-papers reusable workflow may opt into `remote-replay`
+using the existing immutable IFRL Linux/amd64 worker image. It defaults to
+the original local sandbox and keeps the independent Lake comparison.
+
+The worker's stock Nanoda is **not** eligible for replay. The workflow builds
+a static musl executable from the existing verified Lean 4.36 Nanoda stock
+commit, exact PR45 developer patch, locked Cargo dependencies and Rust 1.89.0.
+It checks that the executable has no ELF interpreter or needed shared
+libraries, then supplies the executable as a declared Bazel action input.
+The other pinned Lean kernels are provided by the immutable worker image.
+
+Worker replay checks every proof compilation, exporter and kernel runner
+against the actual Bazel execution log and verifies all seven actions consume
+the same export digest. The Nanoda action must consume the exact built
+portable binary's SHA-256. One-time validation can require uncached remote
+execution with `require-uncached-remote-replay`; this also checks that the
+native patched checker accepts the exact downloaded export in Bubblewrap.
+The ordinary independent Lake receipt comparison remains in force.
