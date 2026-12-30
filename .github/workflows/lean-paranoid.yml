@@ -43,7 +43,7 @@ jobs:
   bazel:
     env:
       MODE: bazel
-      REMOTE_REPLAY: ${{ inputs.remote-replay && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      REMOTE_REPLAY: ${{ inputs.remote-replay && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
       REQUIRE_UNCACHED_REMOTE_REPLAY: ${{ inputs.require-uncached-remote-replay }}
     outputs:
       receipt: ${{ steps.result.outputs.receipt || steps.remote_result.outputs.receipt }}
