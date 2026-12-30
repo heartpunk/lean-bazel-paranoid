@@ -15,3 +15,4 @@ Extracted from [heartpunk/ifrl](https://github.com/heartpunk/ifrl/tree/c89f235ce
 - [bazel/lean/replay.bzl](https://github.com/heartpunk/ifrl/blob/9349216cd22cc110a9770138e06fba0ad613c198/bazel/lean/replay.bzl)
 - [.github/workflows/lean-paranoid.yml](https://github.com/heartpunk/ifrl/blob/9349216cd22cc110a9770138e06fba0ad613c198/.github/workflows/lean-paranoid.yml)
 - [LICENSE](https://github.com/heartpunk/ifrl/blob/e4a1bb252f20b231623de6a365dc569989c29dba/LICENSE)
+- [bazel/buildbuddy.bazelrc](https://github.com/heartpunk/ifrl/blob/29f53241f35c5967dc8c33599ddf6747dffd34ce/bazel/buildbuddy.bazelrc)
