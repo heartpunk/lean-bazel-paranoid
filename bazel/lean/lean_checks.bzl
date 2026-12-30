@@ -65,7 +65,7 @@ def _launcher(ctx):
         template = ctx.file._template,
         output = script,
         substitutions = {
-            "%{lean}": LEAN,
+            "%{lean}": ctx.attr.local_lean or LEAN,
             "%{import_root}": import_root,
             "%{script}": _runfile_path(ctx, ctx.file.src) if ctx.file.src else "",
             "%{arguments}": " ".join(["'" + arg.replace("'", "'\\''") + "'" for arg in ctx.attr.check_args]),
@@ -86,6 +86,7 @@ _attrs = {
     "src": attr.label(allow_single_file = [".lean"]),
     "data": attr.label_list(allow_files = True),
     "check_args": attr.string_list(),
+    "local_lean": attr.string(),
     "forbid_sorry_axiom": attr.bool(),
     "_cache": attr.label(default = Label("@ifrl_lean_artifacts//:artifacts")),
     "_template": attr.label(default = Label("//bazel/lean:lean_check.sh"), allow_single_file = True),

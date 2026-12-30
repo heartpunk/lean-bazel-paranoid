@@ -38,3 +38,21 @@ sources in Bazel 9.2. An independent IFM standalone build produced 18 modules;
 PaperLib's pinned module-system and axiom scripts accepted these artifacts.
 Full hosted CI and BuildBuddy execution remain to be verified. This extraction
 does not change IFRL itself.
+
+### Worker compilation
+
+For an immutable BuildBuddy worker image, pass both the verified host prefix
+and the image's exact Lean prefix:
+
+```sh
+python3 -I ci/lean-paranoid/graph.py PROJECT PROFILE DECLARATION WORKSPACE HOST_LEAN_PREFIX worker WORKER_LEAN_PREFIX
+```
+
+Worker compilation actions use the image-provided executable and explicit
+source, setup, and import-artifact inputs. The consumer must pin the image
+digest, use remote execution without local fallback, and select local test
+execution for the generated audit launchers; these use the host's matching
+Lean toolchain to load the downloaded artifacts. The original direct and
+sandbox modes retain their tool selection. This is a compilation-only worker
+path: do not run worker-mode paranoid replay with a stock Nanoda image.
+The inherited six-kernel replay workflow still builds the pinned Nanoda fix.

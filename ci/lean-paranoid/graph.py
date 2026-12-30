@@ -151,7 +151,7 @@ def paper_modules(project, standalone=False):
     return modules, roots, package, opts
 
 
-def graph(project, repo, declaration, workspace, worker=False):
+def graph(project, repo, declaration, workspace, worker=False, local_lean=""):
     paper_options = None
     if repo in ("formalized-papers", "formalized-paper"):
         modules, roots, package, paper_options = paper_modules(project, standalone=repo == "formalized-paper")
@@ -283,7 +283,7 @@ def graph(project, repo, declaration, workspace, worker=False):
             for kind in ("lint", "axioms"):
                 name = f"{kind}_{start // 12}"
                 args = ["bazel-" + kind, *batch]
-                rules.append(f'lean_check_test(name={name!r}, src="checks/CI.lean", deps={inputs!r}, check_args={args!r})')
+                rules.append(f'lean_check_test(name={name!r}, src="checks/CI.lean", deps={inputs!r}, check_args={args!r}, local_lean={local_lean!r})')
                 audits.append(":" + name)
         rules.append(f'test_suite(name="audit", tests={audits!r})')
     rules.append(f'lean_export(name="portable", roots={sources!r}, deps={deps!r})')
@@ -292,7 +292,7 @@ def graph(project, repo, declaration, workspace, worker=False):
     print(f"{len(seen)} Bazel modules, roots: {roots}")
 
 
-def prepare(project, repo, declaration, workspace, prefix, mode="sandbox"):
+def prepare(project, repo, declaration, workspace, prefix, mode="sandbox", worker_prefix=""):
     (workspace / "bazel/lean").mkdir(parents=True)
     for name in [
         "defs.bzl",
@@ -307,7 +307,12 @@ def prepare(project, repo, declaration, workspace, prefix, mode="sandbox"):
     )
     if mode not in ("sandbox", "direct", "worker"):
         raise ValueError(mode)
-    graph(project, repo, declaration, workspace, worker=mode == "worker")
+    if mode == "worker" and not re.fullmatch(r"/nix/store/[a-z0-9]{32}-lean", worker_prefix):
+        raise ValueError("worker mode requires the immutable image's exact Nix Lean prefix")
+    if mode != "worker" and worker_prefix:
+        raise ValueError("worker prefix supplied for non-worker mode")
+    graph(project, repo, declaration, workspace, worker=mode == "worker",
+          local_lean=prefix + "/bin/lean" if mode == "worker" else "")
     with (workspace / "MODULE.bazel").open("w") as module:
         module.write('module(name="ifrl")\n')
         for name in ("ifrl_lean_tools", "ifrl_lean_artifacts"):
@@ -323,7 +328,8 @@ def prepare(project, repo, declaration, workspace, prefix, mode="sandbox"):
     if mode != "sandbox":
         # Ordinary trusted local or pinned worker Bazel actions. The reusable
         # workflow still defaults to the isolated Bubblewrap mode.
-        (tools / "tools.bzl").write_text(f'LEAN = "{prefix}/bin/lean"\n')
+        executable = (worker_prefix if mode == "worker" else prefix) + "/bin/lean"
+        (tools / "tools.bzl").write_text("LEAN = " + json.dumps(executable) + "\n")
         return
     (tools / "tools.bzl").write_text(f'LEAN = "{tools}/lean"\n')
     # This workspace and its Bazel output base are unique to a single job. Only
@@ -358,4 +364,5 @@ if __name__ == "__main__":
         Path(sys.argv[4]),
         sys.argv[5],
         sys.argv[6] if len(sys.argv) > 6 else "sandbox",
+        sys.argv[7] if len(sys.argv) > 7 else "",
     )
