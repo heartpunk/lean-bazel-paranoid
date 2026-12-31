@@ -139,6 +139,14 @@ globs = ["Papers.{name}.+"]
         with self.assertRaisesRegex(ValueError, "proof module inventory"):
             paper_modules(self.repo)
 
+    def test_non_package_lakefile_is_not_exempt_from_inventory(self):
+        path = self.repo / "other/unregistered"
+        path.mkdir()
+        (path / "lakefile.lean").touch()
+        self.git("add", ".")
+        with self.assertRaisesRegex(ValueError, "proof module inventory"):
+            paper_modules(self.repo)
+
     def test_reject_shadowed_lakefile(self):
         child = self.repo / "other/alpha"
         for root in (self.repo, child):

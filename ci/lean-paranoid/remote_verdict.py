@@ -1,4 +1,4 @@
-"""Verify the actual runner and inputs of each worker replay action."""
+"""Verify the actual runner, command and export input of each replay action."""
 
 import hashlib
 import json
@@ -74,6 +74,62 @@ def require_actions(spawns, mnemonic, targets, force, remote=True):
     )
 
 
+def verify_replay(spawns, export, tools, patched_digest=None):
+    """Match each replay.bzl action to the producer and the intended checker."""
+    outputs = [
+        item
+        for item in export.get("actualOutputs", [])
+        if item["path"].endswith("/portable.ndjson")
+    ]
+    if len(outputs) != 1 or not outputs[0].get("digest", {}).get("hash"):
+        raise ValueError("Missing portable export output digest")
+    portable = outputs[0]["path"]
+    digest = outputs[0]["digest"]["hash"]
+    directory = Path(portable).parent
+    for row in spawns:
+        if row.get("mnemonic") != "LeanReplay":
+            continue
+        # require_actions has already checked the complete target inventory.
+        name = label(row).removeprefix("replay_")
+        kernel = name.replace("_", "-")
+        inputs = {
+            item["path"]: item.get("digest", {}).get("hash") for item in row.get("inputs", [])
+        }
+        exports = {p: h for p, h in inputs.items() if p.endswith("/portable.ndjson")}
+        if exports != {portable: digest}:
+            raise ValueError("Checker input differs from portable export: " + name)
+        executable = str(tools / KERNELS[name])
+        args = [portable]
+        if name == "nanoda":
+            if patched_digest is not None:
+                executable = "bazel/lean/nanoda_bin"
+                if inputs.get(executable) != patched_digest:
+                    raise ValueError("Different portable Nanoda binary")
+            config = str(directory / "replay.nanoda.json")
+            if not inputs.get(config):
+                raise ValueError("Missing Nanoda config input")
+            args = [config]
+        elif name == "axioms":
+            args = ["--run", "bazel/lean/ParanoidAudit.lean", portable]
+        elif name.startswith("leanchecker"):
+            args = ["--silent", "--from-export", portable]
+        elif name == "lean4lean":
+            args = ["--import", portable]
+        # The shell path and script precede these positional arguments.
+        marker = str(directory / f"replay.{kernel}.ok")
+        expected = [marker, kernel, portable, executable, *args]
+        if row.get("commandArgs", [])[-len(expected) :] != expected:
+            raise ValueError("Unexpected replay command: " + name)
+        if patched_digest is not None:
+            metrics = row.get("metrics", {})
+            print(
+                f"Replay {name}: {row['runner']}; "
+                f"client spawn start={metrics.get('startTime', 'unavailable')}; "
+                f"remote process duration={metrics.get('executionWallTime', 'unavailable')}"
+            )
+    print(f"Shared portable export SHA-256: {digest}")
+
+
 def verify_fixture(spawns, audit):
     """Test the observed execution against the independent tests/replay inventory."""
     for kind, targets in [
@@ -82,8 +138,14 @@ def verify_fixture(spawns, audit):
         ("LeanReplay", ["replay_" + name for name in KERNELS]),
     ]:
         require_actions(spawns, kind, targets, False, remote=False)
-    if "propext" not in audit.strip().removeprefix("axioms=").split(","):
-        raise ValueError("Expected the replay fixture to use propext")
+    [export] = [r for r in spawns if r.get("mnemonic") == "LeanExport"]
+    verify_replay(spawns, export, Path.cwd() / "ifrl_lean_tools")
+    if set(audit.strip().removeprefix("axioms=").split(",")) != {
+        "propext",
+        "Quot.sound",
+        "Classical.choice",
+    }:
+        raise ValueError("Unexpected axiom footprint in pinned replay fixture")
 
 
 def verify_ci(spawns, modules, inventory, force, remote):
@@ -119,40 +181,8 @@ def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"
     export = [r for r in spawns if label(r) == "portable" and r.get("mnemonic") == export_kind]
     if len(export) != 1 or not accepted(export[0], force):
         raise ValueError("Missing or nonremote portable export")
-    checks = [r for r in spawns if r.get("mnemonic") == "LeanReplay"]
-    if len(checks) != len(KERNELS):
-        raise ValueError("Expected seven replay actions")
-    by_name = {label(r): r for r in checks}
-    if set(by_name) != {"replay_" + name for name in KERNELS}:
-        raise ValueError("Unexpected replay target inventory")
-    export_digests = set()
-    for name, executable in KERNELS.items():
-        r = by_name["replay_" + name]
-        if not accepted(r, force):
-            raise ValueError("Nonremote or rejected replay target: " + name)
-        paths = {item["path"]: item.get("digest", {}).get("hash") for item in r.get("inputs", [])}
-        shared = [
-            digest for path, digest in paths.items() if path.endswith("/portable.ndjson") and digest
-        ]
-        if len(shared) != 1:
-            raise ValueError("Missing export digest for " + name)
-        export_digests.update(shared)
-        commands = r.get("commandArgs", [])
-        if name == "nanoda":
-            path = "bazel/lean/nanoda_bin"
-            if path not in commands or paths.get(path) != patched_digest:
-                raise ValueError("Remote Nanoda did not consume the exact supplied patched binary")
-        elif worker + "/bin/" + executable not in commands:
-            raise ValueError("Unexpected checker executable for " + name)
-        metrics = r.get("metrics", {})
-        print(
-            f"Replay {name}: {r['runner']}; "
-            f"client spawn start={metrics.get('startTime', 'unavailable')}; "
-            f"remote process duration={metrics.get('executionWallTime', 'unavailable')}"
-        )
-    if len(export_digests) != 1:
-        raise ValueError("Replay targets did not consume the same export digest")
-    print(f"Shared portable export SHA-256: {next(iter(export_digests))}")
+    require_actions(spawns, "LeanReplay", ["replay_" + name for name in KERNELS], force)
+    verify_replay(spawns, export[0], Path(worker) / "bin", patched_digest)
     print(f"Declared patched Nanoda SHA-256: {patched_digest}")
     print(f"Remote proof modules: {len(modules)}; portable export: {export[0]['runner']}")
 

@@ -241,9 +241,7 @@ def paper_modules(project, standalone=False):
             for d in dirs
             if not d.startswith(".") and not (Path(directory) == project and d == "checks")
         ]
-        proof_sources.update(
-            Path(directory) / f for f in files if f.endswith(".lean") and f != "lakefile.lean"
-        )
+        proof_sources.update(Path(directory) / f for f in files if f.endswith(".lean"))
     if proof_sources != {path for path, _ in modules.values()}:
         raise ValueError("proof module inventory mismatch")
     tracked = {
@@ -253,11 +251,7 @@ def paper_modules(project, standalone=False):
         ).split(b"\0")
         if path
     }
-    tracked_proofs = {
-        p
-        for p in tracked
-        if p.name != "lakefile.lean" and p.relative_to(project).parts[0] != "checks"
-    }
+    tracked_proofs = {p for p in tracked if p.relative_to(project).parts[0] != "checks"}
     if tracked_proofs != proof_sources:
         raise ValueError("tracked proof inventory differs from source inventory")
     return modules, roots, package, opts

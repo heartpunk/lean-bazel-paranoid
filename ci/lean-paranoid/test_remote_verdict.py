@@ -2,25 +2,43 @@ import contextlib
 import copy
 import io
 import unittest
+from pathlib import Path
 
-from remote_verdict import KERNELS, records, require_actions, verify
+from remote_verdict import KERNELS, records, require_actions, verify, verify_fixture
 
 WORKER = "/nix/store/worker-lean"
 PATCHED = "patched-digest"
 EXPORT = "export-digest"
+PORTABLE = "out/portable.ndjson"
 
 
 def fixture():
     rows = [
         {"mnemonic": "LeanModule", "runner": "remote", "targetLabel": "//:Proof"},
-        {"mnemonic": "Genrule", "targetLabel": "//:portable", "runner": "remote"},
+        {
+            "mnemonic": "Genrule",
+            "targetLabel": "//:portable",
+            "runner": "remote",
+            "actualOutputs": [{"path": PORTABLE, "digest": {"hash": EXPORT}}],
+        },
     ]
     for name, binary in KERNELS.items():
-        inputs = [{"path": "out/portable.ndjson", "digest": {"hash": EXPORT}}]
-        command = [WORKER + "/bin/" + binary]
+        inputs = [{"path": PORTABLE, "digest": {"hash": EXPORT}}]
+        kernel = name.replace("_", "-")
+        command = [f"out/replay.{kernel}.ok", kernel, PORTABLE]
         if name == "nanoda":
-            command = ["bazel/lean/nanoda_bin"]
-            inputs.append({"path": command[0], "digest": {"hash": PATCHED}})
+            command.extend(["bazel/lean/nanoda_bin", "out/replay.nanoda.json"])
+            inputs.append({"path": "bazel/lean/nanoda_bin", "digest": {"hash": PATCHED}})
+            inputs.append({"path": "out/replay.nanoda.json", "digest": {"hash": "config"}})
+        else:
+            command.append(WORKER + "/bin/" + binary)
+            if name == "axioms":
+                command.extend(["--run", "bazel/lean/ParanoidAudit.lean"])
+            elif name.startswith("leanchecker"):
+                command.extend(["--silent", "--from-export"])
+            elif name == "lean4lean":
+                command.append("--import")
+            command.append(PORTABLE)
         rows.append(
             {
                 "mnemonic": "LeanReplay",
@@ -84,6 +102,46 @@ class RemoteVerdict(unittest.TestCase):
         nanoda["inputs"][1]["digest"]["hash"] = "stock"
         with self.assertRaises(ValueError):
             self.check(rows)
+
+    def test_checker_command_and_export_output(self):
+        rows = fixture()
+        rows[1]["actualOutputs"][0]["digest"]["hash"] = "other"
+        with self.assertRaises(ValueError):
+            self.check(rows)
+        for row in fixture()[2:]:
+            rows = fixture()
+            target = row["targetLabel"]
+            args = next(r["commandArgs"] for r in rows if r["targetLabel"] == target)
+            # The expected checker name elsewhere in argv cannot satisfy this check.
+            args.insert(3, "/wrong/executable")
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                self.check(rows)
+
+    def test_smoke_requires_distinct_executables_and_export(self):
+        rows = fixture()
+        rows[1]["mnemonic"] = "LeanExport"
+        rows[0]["targetLabel"] = "//:Replay"
+        for suffix in ("Input", "Left", "Right"):
+            rows.append(dict(rows[0], targetLabel="//:Replay." + suffix))
+        for row in rows:
+            row["runner"] = "local"
+            if row["mnemonic"] == "LeanReplay":
+                cmd = row["commandArgs"]
+                tool = KERNELS[row["targetLabel"].removeprefix("//:replay_")]
+                cmd[3] = str(Path.cwd() / "ifrl_lean_tools" / tool)
+        audit = "axioms=propext,Quot.sound,Classical.choice\n"
+        with contextlib.redirect_stdout(io.StringIO()):
+            verify_fixture(rows, audit)
+            wrong_tool = copy.deepcopy(rows)
+            wrong_tool[3]["commandArgs"][3] = wrong_tool[2]["commandArgs"][3]
+            wrong_export = copy.deepcopy(rows)
+            wrong_export[2]["inputs"][0]["digest"]["hash"] = "other"
+            for bad in (wrong_tool, wrong_export, rows[:-1]):
+                with self.assertRaises(ValueError):
+                    verify_fixture(bad, audit)
+            for audit in ("axioms=\n", "axioms=propext\n"):
+                with self.assertRaises(ValueError):
+                    verify_fixture(rows, audit)
 
     def test_duplicated_or_substituted_action(self):
         def check(rows):
