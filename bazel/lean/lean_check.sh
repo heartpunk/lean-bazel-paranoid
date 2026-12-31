@@ -29,7 +29,8 @@ fi
 if [[ -n '%{declarations}' ]]; then
   readarray -t declarations < "$runfiles/%{declarations}"
   (( ${#declarations[@]} > 0 ))
-  exec "${lean_command[@]}" %{arguments} -- "${declarations[@]}"
+  # Preserve the audit path when the caller supplied a declaration list.
+  set -- -- "${declarations[@]}"
 fi
 if [[ '%{audit}' != 1 ]]; then
   exec "${lean_command[@]}" %{arguments} "$@"

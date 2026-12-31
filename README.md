@@ -103,8 +103,10 @@ Worker replay checks every proof compilation, exporter and kernel runner
 against the actual Bazel execution log and verifies all seven actions consume
 the same export digest. The Nanoda action must consume the exact built
 portable binary's SHA-256. One-time validation can require uncached remote
-execution with `require-uncached-remote-replay`; this also checks that the
-native patched checker accepts the exact downloaded export in Bubblewrap.
+execution with `require-uncached-remote-replay`. This requires
+`remote-replay: true` on a trusted event and fails if only local replay
+is available. It also checks that the native patched checker accepts the
+exact downloaded export in Bubblewrap.
 Consumers of the original reusable workflow still get its independent
 Lake receipt comparison.
 

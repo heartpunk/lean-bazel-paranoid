@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == bazel && "${REQUIRE_UNCACHED_REMOTE_REPLAY:-false}" == true &&
+      "${REMOTE_REPLAY:-false}" != true ]]; then
+  echo "require-uncached-remote-replay requires remote-replay on a trusted event" >&2
+  exit 2
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d "$RUNNER_TEMP/paranoid.XXXXXXXX")
 token=$(cat /proc/sys/kernel/random/uuid)
