@@ -1,16 +1,77 @@
 # Lean Bazel paranoid
 
-Extracted from IFRL's checked six-kernel replay machinery. See [source
-provenance](PROVENANCE.md) and the original [GPL-3.0 license](LICENSE).
-The initial extraction is kept distinct from changes for the first new consumer.
+Build Lean 4.36.0 modules individually with Bazel 9.2.0, export their combined
+environment once and check that export with six kernels in parallel. A seventh
+action audits used axioms. The [reusable workflow](.github/workflows/lean-paranoid.yml)
+also runs `lake check --paranoid` independently and compares the results.
 
-The entry point prepares a fresh Bazel workspace from a reviewed Lake package
-profile. It does not execute the consuming repository's Bazel configuration.
+This library was extracted from IFRL. See [source provenance](PROVENANCE.md)
+and the original [GPL-3.0 license](LICENSE).
+
+## Check a change to this library
+
+On Linux, run these commands from the repository root with Nix flakes enabled.
 
 ```sh
-python3 -I ci/lean-paranoid/graph.py PROJECT PROFILE DECLARATION WORKSPACE LEAN_PREFIX
-cd WORKSPACE
-bazel build --incompatible_autoload_externally= //:proofs //:replay
+nix flake check --no-write-lock-file -L
+nix develop -c python3 -B -m unittest discover -s ci/lean-paranoid -v
+```
+
+The flake pins Ruff, ty, ShellCheck, shfmt, Buildifier, actionlint and nixfmt.
+`nix develop -c bash ci/lint.sh` runs the same lint commands in the checkout.
+The unit tests exercise graph generation, rejected configuration changes,
+the shell entry points and replay evidence without a worker key.
+
+[Library CI](.github/workflows/ci.yml) runs those two checks independently
+of the real [replay fixture](tests/replay). Its four modules form a diamond.
+The Bazel job requests both the compiled modules and the replay, then checks
+the execution log for exactly four module compilations, one export and
+seven separate consumers. Each checker must receive the exporter's output
+digest and invoke the expected executable. The Linux jobs build the pinned
+[Nanoda backport](ci/lean-paranoid/nanoda.sh) in disposable toolchains.
+No pull request job needs a BuildBuddy key.
+
+The comparison requires two successful jobs for the same source revision
+and target, acceptance by Lean default, Lean paranoid, lean4lean, Nanoda,
+con-leche and con-ron, and identical used-axiom sets. The fixture exercises
+all three allowed axioms. These receipts do not compare the two exports
+byte for byte or establish that a source theorem expresses the intended claim.
+
+### Full integration on demand
+
+In **Actions → Library CI → Run workflow**, choose a library revision and
+an integration mode. The default `skip` runs only the checks above.
+`sandbox` runs the pinned formalized-papers graph on the hosted Linux
+runner. `worker` requests the pinned BuildBuddy worker and requires
+`BUILDBUDDY_API_KEY`. It fails if credentials are unavailable.
+
+The [integration driver](ci/integration.sh) calls the consumer's own
+[`checks/bazel.sh ci`](https://github.com/heartpunk/formalized-papers/blob/8e83561cdafc31bc3a4213dae46872b6ba5ff128/checks/bazel.sh)
+with this library checkout. The receipt identifies the consumer revision.
+Worker logs distinguish remote cache hits, executed remote actions and
+the local metadata and Rocq jobs. To update the consumer baseline, review
+the new checkout, change the full SHA in the workflow and update this link.
+
+## Use a reviewed package profile
+
+The generator prepares a fresh workspace from the package sources. It does
+not load the caller's BUILD files or repository rules. It supports the
+reviewed profiles in [graph.py](ci/lean-paranoid/graph.py), including IFRL,
+AYXG, WRUH, UTEM, Equanimity and IXYK. Arbitrary Lake programs need an
+explicit profile. Check the default targets, import closure, dependencies
+and compiler settings before adding one or updating a configuration hash.
+
+For the sandbox path, use Linux with Bubblewrap, a private Lean prefix
+containing patched Nanoda and a fresh absolute workspace path. Supply the
+profile name in lowercase and an empty declaration except for IXYK, which
+requires one of its reviewed defaults.
+
+```sh
+python3 -I ci/lean-paranoid/graph.py "$PROJECT" "$PROFILE" \
+  "${DECLARATION:-}" "$WORKSPACE" "$LEAN_PREFIX"
+cd "$WORKSPACE"
+bazel --batch --ignore_all_rc_files build --spawn_strategy=local \
+  --jobs=2 --incompatible_autoload_externally= //:replay
 ```
 
 IFRL and its existing consumer profiles retain their exact Lake file pins.
@@ -23,18 +84,19 @@ and standalone inventories must each cover all tracked proof sources.
 
 Adding papers within this layout requires no shared workflow revision.
 The supported compiler settings and PaperLib dependency are explicit in
-`ci/lean-paranoid/graph.py`. Run the regression suite with
-`python3 -B -m unittest discover -s ci/lean-paranoid`.
+`ci/lean-paranoid/graph.py`. A competing `lakefile.lean` in a TOML
+package is rejected because Lake would select it before the checked file.
 
 ## One graph for formalized-papers
 
 The consumer's `checks/bazel.sh ci` selects `formalized-papers-ci`. It
 stages the pinned PaperLib and Batteries tool sources and attaches its
-metadata and Rocq targets. The generator checks each standalone package
-against the root module inventory and requires `LINTED_OPTIONS` in both
-Lake configurations. Every paper module keeps its standalone package name.
-Its local imports must stay within its own package. Root libraries such as
-Comparison may depend on those papers.
+metadata and Rocq targets. The consumer verifies the standalone lockfiles.
+The generator checks the dependency-free root manifest, compares each
+standalone package with the root module inventory and requires
+`LINTED_OPTIONS` in both Lake configurations. Every paper module keeps its
+standalone package name. Its local imports must stay within its own package.
+Root libraries such as Comparison may depend on those papers.
 
 Each source compiles in the target configuration. The export and check
 actions take their launchers in that same configuration so Bazel can reuse
@@ -100,9 +162,10 @@ libraries, then supplies the executable as a declared Bazel action input.
 The other pinned Lean kernels are provided by the immutable worker image.
 
 Worker replay checks every proof compilation, exporter and kernel runner
-against the actual Bazel execution log and verifies all seven actions consume
-the same export digest. The Nanoda action must consume the exact built
-portable binary's SHA-256. One-time validation can require uncached remote
+against the actual Bazel execution log. It matches the seven checker
+commands to the recorded export output and its digest. The Nanoda input must
+match the SHA-256 of the portable binary built for the run. One-time
+validation can require uncached remote
 execution with `require-uncached-remote-replay`. This requires
 `remote-replay: true` on a trusted event and fails if only local replay
 is available. It also checks that the native patched checker accepts the

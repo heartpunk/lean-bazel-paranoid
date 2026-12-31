@@ -1,6 +1,5 @@
 """Create a fresh Bazel workspace from source files only, never caller BUILD code."""
 
-from collections import defaultdict
 import hashlib
 import json
 import os
@@ -9,11 +8,16 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections import defaultdict
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parents[2] / "bazel/lean"
 # Fail closed if a package changes its targets, source layout or options.
 PROFILES = {
+    "lean-bazel-paranoid": (
+        "e69b21169858f356586a1445bd9dbe0ef2989268576ec0b5397eb9eb835e195e",
+        "Replay",
+    ),
     "ifrl": (
         "03964c06a911260d2a38dfb96509c35ab7c7271ac3891b9feab52cd3082c3691",
         "LeanChecks",
@@ -44,18 +48,12 @@ IXYK = {
     "lean_exe «ixyk-golden-check» where": "Ixyk.GoldenCheck",
     "lean_exe «ixyk-differential-eval» where": "Ixyk.DifferentialEval",
 }
-IMPORT = re.compile(
-    r"^\s*(?:(?:public|private|meta)\s+)*import\s+(all\s+)?([\w.]+)", re.MULTILINE
-)
+IMPORT = re.compile(r"^\s*(?:(?:public|private|meta)\s+)*import\s+(all\s+)?([\w.]+)", re.MULTILINE)
 MODULE = re.compile(r"^module\s*(?:--.*)?$", re.MULTILINE)
 
 
 def regular(base, path):
-    if (
-        path.resolve() != path.absolute()
-        or not path.is_relative_to(base)
-        or not path.is_file()
-    ):
+    if path.resolve() != path.absolute() or not path.is_relative_to(base) or not path.is_file():
         raise ValueError(f"expected regular input {path}")
     return path.read_text()
 
@@ -73,20 +71,32 @@ LINTED_OPTIONS = {
     **PAPER_OPTIONS,
     "pp": {"unicode": {"fun": True}},
     "maxSynthPendingDepth": 3,
-    "weak": {"linter": {
-        "flexible": True, "mathlibStandardSet": True, "sorryStatement": True,
-        "structurePropField": True,
-        "style": {"header": False, "longFile": 1500, "longFileDefValue": 1500},
-    }},
+    "weak": {
+        "linter": {
+            "flexible": True,
+            "mathlibStandardSet": True,
+            "sorryStatement": True,
+            "structurePropField": True,
+            "style": {"header": False, "longFile": 1500, "longFileDefValue": 1500},
+        }
+    },
 }
 
 
-def check_settings(actual, *allowed):
+def check_settings(actual, *allowed, context="Lake settings or dependencies in paper profile"):
     # Python equality alone treats true and 1 as equal. Compare typed TOML
     # values before flattening, so dotted keys cannot shadow nested options.
-    if not any(json.dumps(actual, sort_keys=True) == json.dumps(want, sort_keys=True)
-               for want in allowed):
-        raise ValueError("unsupported Lake settings or dependencies in paper profile")
+    if not any(
+        json.dumps(actual, sort_keys=True) == json.dumps(want, sort_keys=True) for want in allowed
+    ):
+        raise ValueError("unsupported " + context)
+
+
+def require_toml(project):
+    # Lake 4.36 resolveConfigFile prefers lakefile.lean when both exist.
+    alternative = project / "lakefile.lean"
+    if alternative.exists() or alternative.is_symlink():
+        raise ValueError(f"unexpected lakefile.lean in TOML profile: {project}")
 
 
 def paper_library(target, slug):
@@ -94,16 +104,22 @@ def paper_library(target, slug):
 
 
 def validate_paper(project, lake, standalone):
+    require_toml(project)
     settings = lake.copy()
     targets = settings.pop("defaultTargets")
     libs = settings.pop("lean_lib")
     package = settings.pop("name")
     options = settings.pop("leanOptions")
     if standalone:
-        check_settings(settings, {
-            "platformIndependent": True, "enableArtifactCache": True,
-            "restoreAllArtifacts": True, "require": [PAPERLIB],
-        })
+        check_settings(
+            settings,
+            {
+                "platformIndependent": True,
+                "enableArtifactCache": True,
+                "restoreAllArtifacts": True,
+                "require": [PAPERLIB],
+            },
+        )
         check_settings(options, PAPER_OPTIONS, LINTED_OPTIONS)
         if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", package):
             raise ValueError("invalid paper package name")
@@ -113,16 +129,24 @@ def validate_paper(project, lake, standalone):
             raise ValueError("expected the standalone paper namespace")
         return
 
-    check_settings(settings, {
-        "version": "0.1.0", "keywords": ["math", "formalization"],
-        "packagesDir": ".lake/packages",
-    })
+    check_settings(
+        settings,
+        {
+            "version": "0.1.0",
+            "keywords": ["math", "formalization"],
+            "packagesDir": ".lake/packages",
+        },
+    )
     check_settings(options, ROOT_OPTIONS, LINTED_OPTIONS)
     if package != "formalized-papers":
         raise ValueError("unexpected paper workspace")
     names = [lib["name"] for lib in libs]
-    if (not isinstance(targets, list) or len(set(names)) != len(names)
-            or len(targets) != len(names) or set(targets) != set(names)):
+    if (
+        not isinstance(targets, list)
+        or len(set(names)) != len(names)
+        or len(targets) != len(names)
+        or set(targets) != set(names)
+    ):
         raise ValueError("expected every library exactly once in default targets")
 
     # The four original top-level libraries use Lake's implicit root. Every
@@ -135,9 +159,11 @@ def validate_paper(project, lake, standalone):
             core.remove(name)
             continue
         src = lib.get("srcDir", "")
-        if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name)
-                or not re.fullmatch(r"(?:arxiv|journals|other)/[a-z0-9][a-z0-9.-]*", src)
-                or src in papers):
+        if (
+            not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name)
+            or not re.fullmatch(r"(?:arxiv|journals|other)/[a-z0-9][a-z0-9.-]*", src)
+            or src in papers
+        ):
             raise ValueError(f"invalid or duplicate paper library: {name}")
         papers.add(src)
         root = project / src
@@ -173,12 +199,14 @@ def paper_modules(project, standalone=False):
     package = lake["name"]
     opts = flatten_options(lake.get("leanOptions", {}))
     if not standalone:
-        opts.update({
-            "weak.linter.unusedVariables": True,
-            "weak.linter.unusedSimpArgs": True,
-            "weak.linter.deprecated": True,
-            "weak.linter.extra.unreachableTactic": True,
-        })
+        opts.update(
+            {
+                "weak.linter.unusedVariables": True,
+                "weak.linter.unusedSimpArgs": True,
+                "weak.linter.deprecated": True,
+                "weak.linter.extra.unreachableTactic": True,
+            }
+        )
     modules = {}
     roots = []
     libs = {lib["name"]: lib for lib in lake["lean_lib"]}
@@ -208,10 +236,12 @@ def paper_modules(project, standalone=False):
     # transitive subset imported by a convenient root.
     proof_sources = set()
     for directory, dirs, files in os.walk(project):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and
-                   not (Path(directory) == project and d == "checks")]
-        proof_sources.update(Path(directory) / f for f in files if
-                             f.endswith(".lean") and f != "lakefile.lean")
+        dirs[:] = [
+            d
+            for d in dirs
+            if not d.startswith(".") and not (Path(directory) == project and d == "checks")
+        ]
+        proof_sources.update(Path(directory) / f for f in files if f.endswith(".lean"))
     if proof_sources != {path for path, _ in modules.values()}:
         raise ValueError("proof module inventory mismatch")
     tracked = {
@@ -221,8 +251,7 @@ def paper_modules(project, standalone=False):
         ).split(b"\0")
         if path
     }
-    tracked_proofs = {p for p in tracked if p.name != "lakefile.lean"
-                      and p.relative_to(project).parts[0] != "checks"}
+    tracked_proofs = {p for p in tracked if p.relative_to(project).parts[0] != "checks"}
     if tracked_proofs != proof_sources:
         raise ValueError("tracked proof inventory differs from source inventory")
     return modules, roots, package, opts
@@ -232,6 +261,21 @@ def standalone_inputs(project, modules):
     """Prove that composing the standalone graphs covers the root paper sources exactly."""
     lake = tomllib.loads(regular(project, project / "lakefile.toml"))
     check_settings(lake["leanOptions"], LINTED_OPTIONS)
+    # Child locks are checked by the consumer before it stages PaperLib.
+    # Only the empty root lock is valid for this combined graph.
+    manifest = json.loads(regular(project, project / "lake-manifest.json"))
+    check_settings(
+        manifest,
+        {
+            "version": "1.3.0",
+            "packagesDir": ".lake/packages",
+            "packages": [],
+            "name": "«formalized-papers»",
+            "lakeDir": ".lake",
+            "fixedToolchain": False,
+        },
+        context="root manifest for formalized-papers-ci",
+    )
     owners = {}
     papers = {}
     for lib in lake["lean_lib"]:
@@ -260,16 +304,18 @@ def ci_audits(rules, roots):
     audits = {"lint": [], "axioms": []}
     for group, members in groups.items():
         for start in range(0, len(members), 12):
-            batch = members[start:start + 12]
+            batch = members[start : start + 12]
             inputs = [":checks.CI", *[":" + name for name in batch]]
             for kind, targets in audits.items():
                 name = f"{kind}_{group}_{start // 12}"
                 args = ["bazel-" + kind, *batch]
-                rules.append(f'lean_check_action(name={name!r}, kind={kind!r}, src="ci-run.lean", '
-                             f'deps={inputs!r}, check_args={args!r})')
+                rules.append(
+                    f'lean_check_action(name={name!r}, kind={kind!r}, src="ci-run.lean", '
+                    f"deps={inputs!r}, check_args={args!r})"
+                )
                 targets.append(":" + name)
     for kind, targets in audits.items():
-        rules.append(f'filegroup(name={kind!r}, srcs={targets!r})')
+        rules.append(f"filegroup(name={kind!r}, srcs={targets!r})")
     return audits
 
 
@@ -308,27 +354,41 @@ def paper_audits(workspace, rules, papers):
                 # try to re-exec itself as a native binary under lean --run.
                 inputs += [":PaperLib.Meta.Linters"]
                 args = flags + ["Papers." + slug]
-            rules.append(f'lean_check_action(name={label!r}, kind={kind!r}, src={shim!r}, '
-                         f'deps={inputs!r}, check_args={args!r}, source_cwd=True)')
+            rules.append(
+                f"lean_check_action(name={label!r}, kind={kind!r}, src={shim!r}, "
+                f"deps={inputs!r}, check_args={args!r}, source_cwd=True)"
+            )
             groups[group].append(":" + label)
     for group, targets in groups.items():
-        rules.append(f'filegroup(name={group!r}, srcs={targets!r})')
+        rules.append(f"filegroup(name={group!r}, srcs={targets!r})")
 
 
-def graph(project, repo, declaration, workspace, worker=False, local_lean="", patched_nanoda=False,
-          paper_tools=None):
+def graph(
+    project,
+    repo,
+    declaration,
+    workspace,
+    worker=False,
+    local_lean="",
+    patched_nanoda=False,
+    paper_tools=None,
+):
     unified = repo == "formalized-papers-ci"
     owners = {}
     if unified:
         repo = "formalized-papers"
     paper_options = None
     if repo in ("formalized-papers", "formalized-paper"):
-        modules, roots, package, paper_options = paper_modules(project, standalone=repo == "formalized-paper")
+        modules, roots, package, paper_options = paper_modules(
+            project, standalone=repo == "formalized-paper"
+        )
         if unified:
             owners, papers = standalone_inputs(project, modules)
         libraries = [(project, package, "")]
     else:
         digest, targets = PROFILES[repo]
+        if repo == "ifrl":
+            require_toml(project)
         config = regular(
             project, project / ("lakefile.toml" if repo == "ifrl" else "lakefile.lean")
         )
@@ -398,9 +458,7 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         path, package = modules[name]
         tool = unified and package in ("batteries", "PaperLib")
         source = regular(paper_tools if tool else project, path)
-        local = {
-            dep: bool(all_) for all_, dep in IMPORT.findall(source) if dep in modules
-        }
+        local = {dep: bool(all_) for all_, dep in IMPORT.findall(source) if dep in modules}
         for dep in sorted(local):
             if name in owners and owners.get(dep) != owners[name]:
                 raise ValueError(f"standalone import escapes package: {name} -> {dep}")
@@ -413,8 +471,11 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         dest.write_text(source)
         options = {}
         if tool:
-            options = ({"linter.missingDocs": True} if package == "batteries"
-                       else flatten_options(LINTED_OPTIONS))
+            options = (
+                {"linter.missingDocs": True}
+                if package == "batteries"
+                else flatten_options(LINTED_OPTIONS)
+            )
         elif paper_options is not None and package == libraries[0][1]:
             options = paper_options
         elif package == "floatlib":
@@ -425,7 +486,11 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
             }
         elif package in ("ayxg", "utemReborn", "equanimity", "wruh"):
             options = {"weak.linter.concreteInstances": False}
-        flags = ["-DwarningAsError=true"] if paper_options is not None and package == libraries[0][1] else []
+        flags = (
+            ["-DwarningAsError=true"]
+            if paper_options is not None and package == libraries[0][1]
+            else []
+        )
         deps = [":" + d for d in sorted(local)]
         private = sorted(d for d in local if local[d])
         report = package == "formalized-papers-checks" and name != "checks.CI"
@@ -445,8 +510,10 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
     deps = [":" + name for name in roots]
     rules.append(f'filegroup(name="proofs", srcs={deps!r})')
     if repo in ("formalized-papers", "formalized-paper"):
-        inventory = [{"module": name, "is_module": bool(MODULE.search(regular(project, modules[name][0])))}
-                     for name in roots]
+        inventory = [
+            {"module": name, "is_module": bool(MODULE.search(regular(project, modules[name][0])))}
+            for name in roots
+        ]
         (workspace / "module-inventory.json").write_text(json.dumps(inventory, sort_keys=True))
     if repo == "formalized-papers":
         checks = []
@@ -481,16 +548,20 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         else:
             audits = []
             for start in range(0, len(roots), 12):
-                batch = roots[start:start + 12]
+                batch = roots[start : start + 12]
                 inputs = [":" + name for name in batch]
                 for kind in ("lint", "axioms"):
                     name = f"{kind}_{start // 12}"
                     args = ["bazel-" + kind, *batch]
-                    rules.append(f'lean_check_test(name={name!r}, src="checks/CI.lean", deps={inputs!r}, check_args={args!r}, local_lean={local_lean!r})')
+                    rules.append(
+                        f'lean_check_test(name={name!r}, src="checks/CI.lean", deps={inputs!r}, check_args={args!r}, local_lean={local_lean!r})'
+                    )
                     audits.append(":" + name)
             rules.append(f'test_suite(name="audit", tests={audits!r})')
-            rules.append(f'lean_check_runner(name="paperlib", src="checks/CI.lean", deps=[":checks.CI"], local_lean={local_lean!r})')
-    target = ", target_config=True" if unified else ""
+            rules.append(
+                f'lean_check_runner(name="paperlib", src="checks/CI.lean", deps=[":checks.CI"], local_lean={local_lean!r})'
+            )
+    target = ", target_config=True" if unified or repo == "lean-bazel-paranoid" else ""
     rules.append(f'lean_export(name="portable", roots={sources!r}, deps={deps!r}{target})')
     if not worker or patched_nanoda:
         nanoda = ', nanoda="//bazel/lean:nanoda_bin"' if patched_nanoda else ""
@@ -499,8 +570,17 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
     print(f"{len(seen)} Bazel modules, roots: {roots}")
 
 
-def prepare(project, repo, declaration, workspace, prefix, mode="sandbox", worker_prefix="", patched_nanoda="",
-            paper_tools=""):
+def prepare(
+    project,
+    repo,
+    declaration,
+    workspace,
+    prefix,
+    mode="sandbox",
+    worker_prefix="",
+    patched_nanoda="",
+    paper_tools="",
+):
     (workspace / "bazel/lean").mkdir(parents=True)
     for name in [
         "defs.bzl",
@@ -515,7 +595,11 @@ def prepare(project, repo, declaration, workspace, prefix, mode="sandbox", worke
         if mode != "worker":
             raise ValueError("a declared patched Nanoda tool is only for worker replay")
         binary = Path(patched_nanoda)
-        if binary.resolve() != binary.absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
+        if (
+            binary.resolve() != binary.absolute()
+            or not binary.is_file()
+            or not os.access(binary, os.X_OK)
+        ):
             raise ValueError("expected regular executable patched Nanoda binary")
         shutil.copy2(binary, workspace / "bazel/lean/nanoda_bin")
         exported.append("nanoda_bin")
@@ -526,10 +610,16 @@ def prepare(project, repo, declaration, workspace, prefix, mode="sandbox", worke
         raise ValueError("worker mode requires the immutable image's exact Nix Lean prefix")
     if mode != "worker" and worker_prefix:
         raise ValueError("worker prefix supplied for non-worker mode")
-    graph(project, repo, declaration, workspace, worker=mode == "worker",
-          local_lean=prefix + "/bin/lean" if mode == "worker" else "",
-          patched_nanoda=bool(patched_nanoda),
-          paper_tools=Path(paper_tools).resolve() if paper_tools else None)
+    graph(
+        project,
+        repo,
+        declaration,
+        workspace,
+        worker=mode == "worker",
+        local_lean=prefix + "/bin/lean" if mode == "worker" else "",
+        patched_nanoda=bool(patched_nanoda),
+        paper_tools=Path(paper_tools).resolve() if paper_tools else None,
+    )
     with (workspace / "MODULE.bazel").open("w") as module:
         module.write('module(name="ifrl")\n')
         for name in ("ifrl_lean_tools", "ifrl_lean_artifacts"):

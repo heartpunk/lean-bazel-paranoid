@@ -2,9 +2,15 @@
 
 load("@ifrl_lean_tools//:tools.bzl", "LEAN")
 
-LeanModuleInfo = provider(fields = ["name", "olean", "server", "ir_sig", "ir"])
+LeanModuleInfo = provider(
+    "Compiled Lean module and its optional server and IR partitions.",
+    fields = ["name", "olean", "server", "ir_sig", "ir"],
+)
 
-_LeanImportClosure = provider(fields = ["entries"])
+_LeanImportClosureInfo = provider(
+    "Transitive imports with artifact partitions and source precedence.",
+    fields = ["entries"],
+)
 
 def _import_closure(target, ctx):
     dependencies = getattr(ctx.rule.attr, "deps", []) + getattr(ctx.rule.attr, "transitive_deps", [])
@@ -17,9 +23,9 @@ def _import_closure(target, ctx):
                 private = file
         source = getattr(ctx.rule.file, "src", None)
         entries.append((info.name, info.olean, info.server, private, info.ir_sig, info.ir, source != None))
-    return [_LeanImportClosure(entries = depset(
+    return [_LeanImportClosureInfo(entries = depset(
         entries,
-        transitive = [dep[_LeanImportClosure].entries for dep in dependencies if _LeanImportClosure in dep],
+        transitive = [dep[_LeanImportClosureInfo].entries for dep in dependencies if _LeanImportClosureInfo in dep],
     ))]
 
 _transitive_imports = aspect(
@@ -30,7 +36,7 @@ _transitive_imports = aspect(
 def _closed_imports(dependencies):
     chosen = {}
     for dep in dependencies:
-        for entry in dep[_LeanImportClosure].entries.to_list():
+        for entry in dep[_LeanImportClosureInfo].entries.to_list():
             name = entry[0]
             previous = chosen.get(name)
             if previous == None or (entry[-1] and not previous[-1]):
@@ -148,7 +154,6 @@ fi
         OutputGroupInfo(report = depset([report] if report else [])),
     ]
 
-
 _module_rule = rule(
     implementation = _module,
     attrs = {
@@ -203,6 +208,8 @@ _prebuilt = rule(
     },
 )
 
+# Each supplied module name is already its public Bazel target name.
+# buildifier: disable=unnamed-macro
 def lean_prebuilt_modules(package_name, modules):
     """Expose the recorded partitions of already-built upstream modules."""
     for module in modules:

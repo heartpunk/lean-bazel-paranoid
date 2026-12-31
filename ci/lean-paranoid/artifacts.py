@@ -1,4 +1,5 @@
 """Materialize the exact Bazel-built module tree for existing artifact-only tools."""
+
 import json
 import re
 import sys

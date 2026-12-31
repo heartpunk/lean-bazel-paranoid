@@ -24,19 +24,12 @@ def validate(receipt):
         "target",
     }:
         raise ValueError("incomplete receipt")
-    if (
-        receipt["sha"] != os.environ["GITHUB_SHA"]
-        or receipt["target"] != os.environ["TARGET"]
-    ):
+    if receipt["sha"] != os.environ["GITHUB_SHA"] or receipt["target"] != os.environ["TARGET"]:
         raise ValueError("different input")
     if receipt["kernels"] != dict.fromkeys(KERNELS, "accept"):
         raise ValueError("missing or failed kernel")
     axes = receipt["axioms"]
-    if (
-        not isinstance(axes, list)
-        or axes != sorted(set(axes))
-        or not set(axes) <= LEGAL
-    ):
+    if not isinstance(axes, list) or axes != sorted(set(axes)) or not set(axes) <= LEGAL:
         raise ValueError("invalid footprint")
     return receipt
 
@@ -48,14 +41,8 @@ def read(path, mode):
         expected = [k + " kernel accepts the solution" for k in KERNELS.values()]
         if sorted(actual) != sorted(expected):
             raise ValueError(f"unexpected Lake verdicts {actual}")
-        [audit] = [
-            s for s in lines if s == "Uses no axioms" or s.startswith("Uses axioms: ")
-        ]
-        axes = (
-            []
-            if audit == "Uses no axioms"
-            else audit.removeprefix("Uses axioms: ").split(", ")
-        )
+        [audit] = [s for s in lines if s == "Uses no axioms" or s.startswith("Uses axioms: ")]
+        axes = [] if audit == "Uses no axioms" else audit.removeprefix("Uses axioms: ").split(", ")
     elif mode == "bazel":
         for k in KERNELS:
             if (path / f"replay.{k}.ok").read_text() != k + "\n":
@@ -93,7 +80,4 @@ if __name__ == "__main__":
     elif sys.argv[1] == "validate":
         print("Bazel replay verified", validate(json.loads(os.environ["BAZEL"])))
     else:
-        print(
-            "receipt="
-            + json.dumps(read(Path(sys.argv[2]), sys.argv[1]), sort_keys=True)
-        )
+        print("receipt=" + json.dumps(read(Path(sys.argv[2]), sys.argv[1]), sort_keys=True))

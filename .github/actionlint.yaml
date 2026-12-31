@@ -1,0 +1,7 @@
+# GitHub.com provides job.workflow_repository and job.workflow_sha for reusable
+# workflows. The pinned actionlint 1.7.12 job context predates these two fields.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context
+paths:
+  .github/workflows/lean-paranoid.yml:
+    ignore:
+      - '^property "workflow_(sha|repository)" is not defined in object type \{check_run_id:'

@@ -1,0 +1,79 @@
+name: Library CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      integration:
+        description: Also build the pinned formalized-papers consumer
+        type: choice
+        options: [skip, sandbox, worker]
+        default: skip
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s ci/lean-paranoid -v
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - &nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix flake check --no-write-lock-file -L
+
+  replay:
+    uses: ./.github/workflows/lean-paranoid.yml
+    with:
+      package-directory: tests/replay
+
+  integration:
+    if: github.event_name == 'workflow_dispatch' && inputs.integration != 'skip'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ELAN_TOOLCHAIN: leanprover/lean4:v4.36.0
+      LEAN_NUM_THREADS: 2
+      LEAN_BAZEL_MODE: ${{ inputs.integration }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - name: Check out the reviewed consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: heartpunk/formalized-papers
+          ref: 8e83561cdafc31bc3a4213dae46872b6ba5ff128
+          persist-credentials: false
+          path: project
+      - *nix
+      - name: Install the pinned toolchain and Bazel
+        run: |
+          bash ci/lean-paranoid/install.sh lean project
+          bash ci/lean-paranoid/install.sh bazel "$RUNNER_TEMP/bazel"
+      - name: Prepare local isolation
+        if: inputs.integration == 'sandbox'
+        run: bash ci/lean-paranoid/bubblewrap.sh
+      - name: Build the patched checker for the selected platform
+        run: |
+          variant=native
+          if [[ "$LEAN_BAZEL_MODE" == worker ]]; then variant=portable; fi
+          bash ci/lean-paranoid/nanoda.sh "$variant"
+      - name: Exercise checks/bazel.sh ci against this revision of the library
+        env:
+          BUILDBUDDY_API_KEY: ${{ inputs.integration == 'worker' && secrets.BUILDBUDDY_API_KEY || '' }}
+        run: BAZEL="$RUNNER_TEMP/bazel" bash ci/integration.sh project

@@ -1,15 +1,18 @@
+import contextlib
+import io
 import json
 import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from verdict import KERNELS, compare, read
 
 
 class Receipt(unittest.TestCase):
+    @patch.dict(os.environ, GITHUB_SHA="sha", TARGET="Ayxg")
     def test_gate(self):
-        os.environ.update(GITHUB_SHA="sha", TARGET="Ayxg")
         with TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "lake.log"
@@ -25,7 +28,10 @@ class Receipt(unittest.TestCase):
                 "BAZEL": json.dumps(read(root, "bazel")),
                 "LAKE": json.dumps(read(log, "lake")),
             }
-            compare(env)
+            # The workflow runs this test immediately before comparing real receipts.
+            # Keep a synthetic success out of the job's verdict log.
+            with contextlib.redirect_stdout(io.StringIO()):
+                compare(env)
             for side in ("BAZEL", "LAKE"):
                 for state in ["failure", "cancelled", "skipped", ""]:
                     with self.assertRaises(ValueError):
@@ -55,9 +61,7 @@ class Receipt(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read(root, "bazel")
                 marker.write_text(k + "\n")
-                log.write_text(
-                    "\n".join(accepts[:i] + accepts[i + 1 :] + ["Uses no axioms"])
-                )
+                log.write_text("\n".join(accepts[:i] + accepts[i + 1 :] + ["Uses no axioms"]))
                 with self.assertRaises(ValueError):
                     read(log, "lake")
             audit.write_text("")

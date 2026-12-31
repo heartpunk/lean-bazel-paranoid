@@ -1,11 +1,10 @@
 """Exercise failure paths through the shell entry points without a service key."""
 
 import os
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import unittest
-
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 
