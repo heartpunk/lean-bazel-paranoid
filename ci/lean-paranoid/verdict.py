@@ -90,6 +90,8 @@ def compare(env):
 if __name__ == "__main__":
     if sys.argv[1] == "compare":
         compare(os.environ)
+    elif sys.argv[1] == "validate":
+        print("Bazel replay verified", validate(json.loads(os.environ["BAZEL"])))
     else:
         print(
             "receipt="

@@ -19,6 +19,17 @@ on:
         description: Exact Lake declaration to mark as default in a project without defaults
         type: string
         default: ''
+      remote-replay:
+        description: Use pinned worker for Bazel compilation, export and checker actions on trusted formalized-papers builds
+        type: boolean
+        default: false
+      require-uncached-remote-replay:
+        description: Validate actual remote execution of all checker targets and compare portable Nanoda with native patched Nanoda
+        type: boolean
+        default: false
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -32,8 +43,10 @@ jobs:
   bazel:
     env:
       MODE: bazel
+      REMOTE_REPLAY: ${{ inputs.remote-replay && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      REQUIRE_UNCACHED_REMOTE_REPLAY: ${{ inputs.require-uncached-remote-replay }}
     outputs:
-      receipt: ${{ steps.result.outputs.receipt }}
+      receipt: ${{ steps.result.outputs.receipt || steps.remote_result.outputs.receipt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -68,48 +81,12 @@ jobs:
 
       - name: Cold-build Lean's nanoda with ammkrn/nanoda_lib PR 45
         run: |
-          cd "$RUNNER_TEMP"
-          # Apache-2.0. Apply only the developer commit, never its branch ancestry.
-          stock=4c544ed4099c8227f07d5de77ad1e69fb0740a27
-          fix=9f2b66cfc5adca90231a863a16fc06226bed8f6a
-          git init -q nanoda
-          cd nanoda
-          git fetch --no-tags --depth=2 https://github.com/ammkrn/nanoda_lib.git "$stock" "$fix"
-          git checkout --detach "$stock"
-          git diff --full-index "$fix^" "$fix" > ../nanoda.patch
-          echo "81809fb40a463b1c3499a13656a175031240fe167c64592b8bf143444a3176e7  ../nanoda.patch" | sha256sum -c
-          git apply --check ../nanoda.patch
-          git apply ../nanoda.patch
-          rustup toolchain install 1.89.0 --profile minimal --no-self-update
-          export CARGO_HOME="$RUNNER_TEMP/nanoda-cargo"
-          cargo +1.89.0 build --release --locked --bin nanoda_bin
-
-          # Lake uses its own sibling executable, regardless of PATH.
-          prefix=$(lean --print-prefix)
-          [[ "$(realpath "$prefix")" == "$ELAN_HOME"/toolchains/* ]]
-          "$prefix/bin/lean" --version | grep -F 'version 4.36.0,'
-          test -x "$prefix/bin/nanoda_bin"
-          install -m 755 target/release/nanoda_bin "$prefix/bin/nanoda_bin"
-          cmp target/release/nanoda_bin "$prefix/bin/nanoda_bin"
-          sha256sum "$prefix/bin/nanoda_bin"
+          variant=native
+          if [[ "$MODE" == bazel && "$REMOTE_REPLAY" == true ]]; then variant=both; fi
+          bash infra/ci/lean-paranoid/nanoda.sh "$variant"
 
       - name: Prepare Bubblewrap
-        run: |
-          if ! command -v bwrap; then
-            sudo apt-get update
-            sudo apt-get install -y bubblewrap
-          fi
-          if ! bwrap --ro-bind / / true; then
-            # Permit user namespaces for Bubblewrap alone on AppArmor runners.
-            sudo apparmor_parser -r <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          fi
-          bwrap --ro-bind / / true
+        run: bash infra/ci/lean-paranoid/bubblewrap.sh
 
       - name: Select a default target in the disposable checkout
         working-directory: project/${{ inputs.package-directory }}
@@ -181,9 +158,19 @@ jobs:
 
       - name: Replay default modules and audit axioms
         id: result
+        if: env.MODE != 'bazel' || env.REMOTE_REPLAY != 'true'
         working-directory: project/${{ inputs.package-directory }}
         env:
           DECLARATION: ${{ inputs.default-declaration }}
+        run: bash "$GITHUB_WORKSPACE/infra/ci/lean-paranoid/run.sh" "$MODE"
+
+      - name: Replay all checker targets on BuildBuddy
+        id: remote_result
+        if: env.MODE == 'bazel' && env.REMOTE_REPLAY == 'true'
+        working-directory: project/${{ inputs.package-directory }}
+        env:
+          DECLARATION: ${{ inputs.default-declaration }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: bash "$GITHUB_WORKSPACE/infra/ci/lean-paranoid/run.sh" "$MODE"
 
   replay:

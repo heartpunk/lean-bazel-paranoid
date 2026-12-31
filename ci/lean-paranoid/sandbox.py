@@ -15,10 +15,22 @@ prefix, libraries = json.loads(tool.with_name("settings.json").read_text())
 args = sys.argv[1:]
 compiler = tool.name == "lean" and "-o" in args
 search = []
+source_search = ""
 mounts = [prefix, str(workspace), os.getcwd()]
 if compiler or tool.name == "leanexport":
     mounts.extend(libraries)
     search.extend(filter(None, [os.getenv("LEAN_PATH"), *libraries]))
+elif tool.name == "lean" and args[:1] == ["--run"] and os.getenv("LEAN_SRC_PATH"):
+    # The generated audit launchers chdir into their runfiles. Their source
+    # and import links point back into the same execroot as a compiler action.
+    # Expose only that root read-only, never the enclosing job or credentials.
+    root = next(p for p in Path.cwd().parents if p.name == "_main" and p.parent.name == "execroot")
+    imports, sources = (Path(os.environ[key]) for key in ("LEAN_PATH", "LEAN_SRC_PATH"))
+    if any(not p.resolve().is_relative_to(root) for p in (imports, sources)):
+        raise ValueError("audit runfiles outside Bazel execroot")
+    mounts[-1] = str(root)
+    source_search = str(sources)
+    search.append(str(imports))
 cmd = [
     "/usr/bin/bwrap",
     "--unshare-all",
@@ -64,6 +76,8 @@ cmd = [
     "--chdir",
     os.getcwd(),
 ]
+if source_search:
+    cmd.extend(["--setenv", "LEAN_SRC_PATH", source_search])
 for mount in mounts:
     cmd.extend(["--ro-bind", mount, mount])
 with tempfile.TemporaryDirectory() as tmp:

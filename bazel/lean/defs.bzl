@@ -98,20 +98,56 @@ def _module(ctx):
     args.add("--setup", setup)
     args.add("-o", olean)
     args.add(source)
-    ctx.actions.run(
-        executable = LEAN,
-        arguments = [args],
-        inputs = depset([source, setup] + partitions + external),
-        outputs = outputs,
-        env = {"LEAN_PATH": ":".join(sorted(roots))},
-        mnemonic = "LeanModule",
-        progress_message = "Compiling " + name,
-        execution_requirements = {} if ctx.attr.worker else {"no-remote": "1"},
-    )
+    env = {"LEAN_PATH": ":".join(sorted(roots))}
+    execution_requirements = {} if ctx.attr.worker else {"no-remote": "1"}
+    inputs = depset([source, setup] + partitions + external)
+    report = None
+    if ctx.attr.report:
+        report = ctx.actions.declare_file(ctx.label.name + ".report.txt")
+        outputs.append(report)
+        ctx.actions.run_shell(
+            arguments = [report.path, LEAN, args],
+            inputs = inputs,
+            outputs = outputs,
+            env = env,
+            mnemonic = "LeanModule",
+            progress_message = "Compiling " + name,
+            execution_requirements = execution_requirements,
+            command = """
+set -eu
+report=$1
+shift
+print_report() {
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        printf '%s\n' "$line"
+    done < "$report"
+}
+if "$@" > "$report"; then
+    print_report
+else
+    status=$?
+    print_report >&2
+    exit "$status"
+fi
+""",
+        )
+    else:
+        ctx.actions.run(
+            executable = LEAN,
+            arguments = [args],
+            inputs = inputs,
+            outputs = outputs,
+            env = env,
+            mnemonic = "LeanModule",
+            progress_message = "Compiling " + name,
+            execution_requirements = execution_requirements,
+        )
     return [
         DefaultInfo(files = depset(outputs)),
         LeanModuleInfo(name = name, olean = olean, server = server, ir_sig = ir_sig, ir = ir),
+        OutputGroupInfo(report = depset([report] if report else [])),
     ]
+
 
 _module_rule = rule(
     implementation = _module,
@@ -127,6 +163,7 @@ _module_rule = rule(
         "flags": attr.string_list(),
         "artifacts": attr.label(),
         "worker": attr.bool(),
+        "report": attr.bool(),
     },
 )
 
