@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from graph import PAPERLIB, paper_modules
+from graph import PAPERLIB, paper_modules, prepare
 
 CORE = ["ICTAC", "TCS", "Comparison", "King1976"]
 ROOT = """
@@ -130,6 +130,58 @@ globs = ["Papers.{name}.+"]
         self.add_papers("alpha")
         with self.assertRaisesRegex(ValueError, "tracked package inventory"):
             paper_modules(self.repo)
+
+    def align(self):
+        self.add_papers("alpha", "beta")
+        for config in self.repo.rglob("lakefile.toml"):
+            extra = """
+pp.unicode.fun = true
+maxSynthPendingDepth = 3
+weak.linter.flexible = true
+weak.linter.mathlibStandardSet = true
+weak.linter.sorryStatement = true
+weak.linter.structurePropField = true
+weak.linter.style.header = false
+weak.linter.style.longFile = 1500
+weak.linter.style.longFileDefValue = 1500
+"""
+            if config.parent == self.repo:
+                extra += "warningAsError = true\nwarn.sorry = true\n"
+            config.write_text(config.read_text().replace("[leanOptions]", "[leanOptions]" + extra))
+
+    def test_composition(self):
+        self.align()
+        (self.repo / "Comparison.lean").write_text("import Papers.alpha.Result\n")
+        out = self.base / "unified"
+        prepare(self.repo, "formalized-papers-ci", "", out, "/usr", "direct")
+        build = (out / "BUILD.bazel").read_text()
+        self.assertEqual(build.count("lean_module("), 7)
+        self.assertIn("target_config=True", build)
+        self.assertIn("deps=[':Papers.alpha.Result']", build)
+        inventory = json.loads((out / "ci-targets.json").read_text())
+        for slug in ("alpha", "beta"):
+            name = f"Papers.{slug}.Result"
+            [line] = [s for s in build.splitlines() if s.startswith(f"lean_module(name='{name}'")]
+            self.assertIn(f"package_name='{slug}'", line)
+            self.assertIn("'maxSynthPendingDepth': 3", line)
+            self.assertEqual(inventory["papers"]["other/" + slug]["modules"], [name])
+            for kind in ("lint", "axioms"):
+                self.assertIn(f":{kind}_Papers.{slug}_0", inventory["audits"][kind])
+
+    def test_no_cross_paper_imports(self):
+        self.align()
+        (self.repo / "other/beta/Papers/beta/Result.lean").write_text("import Papers.alpha.Result\n")
+        with self.assertRaisesRegex(ValueError, "escapes package"):
+            prepare(self.repo, "formalized-papers-ci", "", self.base / "bad", "/usr", "direct")
+
+    def test_compiler_drift(self):
+        with self.assertRaisesRegex(ValueError, "unsupported Lake settings"):
+            prepare(self.repo, "formalized-papers-ci", "", self.base / "old", "/usr", "direct")
+        self.align()
+        config = self.repo / "other/alpha/lakefile.toml"
+        config.write_text(PAPER.format(name="alpha", pin=PAPERLIB["rev"]))
+        with self.assertRaisesRegex(ValueError, "unsupported Lake settings"):
+            prepare(self.repo, "formalized-papers-ci", "", self.base / "mixed", "/usr", "direct")
 
 
 if __name__ == "__main__":

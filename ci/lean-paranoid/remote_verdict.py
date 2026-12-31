@@ -1,6 +1,7 @@
 """Verify the actual runner and inputs of each worker replay action."""
 import hashlib
 import json
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -17,11 +18,22 @@ KERNELS = {
 
 def records(text):
     decoder = json.JSONDecoder()
-    while text.strip():
-        text = text.lstrip()
-        record, length = decoder.raw_decode(text)
+    offset = 0
+    while offset < len(text):
+        if text[offset].isspace():
+            offset += 1
+            continue
+        record, offset = decoder.raw_decode(text, offset)
         yield record
-        text = text[length:]
+
+
+def execution_log(path):
+    # Keep only the checker inputs. Import runfiles dominate the full log.
+    for record in records(path.read_text()):
+        if record.get("mnemonic") != "LeanReplay":
+            record.pop("inputs", None)
+            record.pop("commandArgs", None)
+        yield record
 
 
 def label(record):
@@ -39,11 +51,39 @@ def accepted(record, force):
     )
 
 
-def verify(spawns, patched_digest, worker, count, force):
+def require_actions(spawns, mnemonic, targets, force, remote=True):
+    rows = [r for r in spawns if r.get("mnemonic") == mnemonic]
+    actual = Counter(label(r) for r in rows)
+    expected = Counter(t.removeprefix(":") for t in targets)
+    if not expected or actual != expected or any(n != 1 for n in actual.values()):
+        raise ValueError(f"{mnemonic} missing {expected - actual}, extra {actual - expected}")
+    for row in rows:
+        if remote and not accepted(row, force):
+            raise ValueError(f"Unexpected {mnemonic} runner or status: {label(row)}")
+        if not remote and (row.get("status") or row.get("exitCode", 0)):
+            raise ValueError(f"Failed {mnemonic} action: {label(row)}")
+    print(f"{mnemonic}: {len(actual)} distinct actions, no duplicates, "
+          f"runners {dict(Counter(r['runner'] for r in rows))}")
+
+
+def verify_ci(spawns, modules, inventory, force, remote):
+    require_actions(spawns, "LeanModule", modules + inventory["checks"] + inventory["tools"] + ["Export", "Main"], force, remote)
+    require_actions(spawns, "LeanExport", ["portable"], force, remote)
+    for kind, mnemonic in [("lint", "LeanLint"), ("axioms", "LeanAxioms")]:
+        require_actions(spawns, mnemonic, inventory["audits"][kind], force, remote)
+    slugs = [item["package"].replace("-", "_") for item in inventory["papers"].values()]
+    for mnemonic in ("PaperLint", "PaperModules", "PaperAxioms"):
+        require_actions(spawns, mnemonic, [mnemonic + "_" + slug for slug in slugs], force, remote)
+    require_actions(spawns, "PaperMetadata", ["metadata_" + slug for slug in slugs], False, False)
+    for kind, suffix in [("LeanSelectedExport", "_selected_export"), ("RocqComparison", "_comparison")]:
+        require_actions(spawns, kind, ["ICTAC" + suffix, "TCS" + suffix], force, remote and kind == "LeanSelectedExport")
+
+
+def verify(spawns, patched_digest, worker, count, force, export_kind="Genrule"):
     compiled = [r for r in spawns if r.get("mnemonic") == "LeanModule"]
     if len(compiled) != count or not all(accepted(r, force) for r in compiled):
         raise ValueError("Missing or nonremote proof compilation")
-    export = [r for r in spawns if label(r) == "portable" and r.get("mnemonic") == "Genrule"]
+    export = [r for r in spawns if label(r) == "portable" and r.get("mnemonic") == export_kind]
     if len(export) != 1 or not accepted(export[0], force):
         raise ValueError("Missing or nonremote portable export")
     checks = [r for r in spawns if r.get("mnemonic") == "LeanReplay"]
@@ -83,8 +123,23 @@ def verify(spawns, patched_digest, worker, count, force):
 
 
 if __name__ == "__main__":
-    spawns = list(records(Path(sys.argv[1]).read_text()))
-    with Path(sys.argv[2]).open("rb") as binary:
-        patched = hashlib.file_digest(binary, "sha256").hexdigest()
-    count = len(json.loads(Path("module-inventory.json").read_text()))
-    verify(spawns, patched, sys.argv[3], count, sys.argv[4] == "true")
+    spawns = list(execution_log(Path(sys.argv[1])))
+    modules = [m["module"] for m in json.loads(Path("module-inventory.json").read_text())]
+    force = sys.argv[4] == "true"
+    if len(sys.argv) == 6 and sys.argv[5] == "ci":
+        inventory = json.loads(Path("ci-targets.json").read_text())
+        verify_ci(spawns, modules, inventory, force, bool(sys.argv[3]))
+    elif sys.argv[3]:
+        with Path(sys.argv[2]).open("rb") as binary:
+            patched = hashlib.file_digest(binary, "sha256").hexdigest()
+        if len(sys.argv) == 6 and sys.argv[5] == "replay":
+            # Lint, report and comparison failures must not mask an independent
+            # replay verdict. Only the proof imports feed the portable export.
+            roots = set(modules)
+            spawns = [s for s in spawns if s.get("mnemonic") != "LeanModule" or label(s) in roots]
+            require_actions(spawns, "LeanModule", modules, force)
+            verify(spawns, patched, sys.argv[3], len(modules), force, "LeanExport")
+        else:
+            verify(spawns, patched, sys.argv[3], len(modules), force)
+    else:
+        raise ValueError("missing replay worker prefix")

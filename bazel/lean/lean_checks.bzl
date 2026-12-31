@@ -70,13 +70,15 @@ def _launcher(ctx):
             "%{script}": _runfile_path(ctx, ctx.file.src) if ctx.file.src else "",
             "%{arguments}": " ".join(["'" + arg.replace("'", "'\\''") + "'" for arg in ctx.attr.check_args]),
             "%{audit}": "1" if ctx.attr.forbid_sorry_axiom else "0",
+            "%{declarations}": _runfile_path(ctx, ctx.file.declarations) if ctx.file.declarations else "",
+            "%{source_cwd}": "1" if ctx.attr.source_cwd else "0",
         },
         is_executable = True,
     )
     return [DefaultInfo(
         executable = script,
         runfiles = ctx.runfiles(
-            files = ctx.files.data + ctx.files.src,
+            files = ctx.files.data + ctx.files.src + ctx.files.declarations,
             root_symlinks = {import_root + "/" + path: file for path, file in files.items()},
         ),
     )]
@@ -88,12 +90,64 @@ _attrs = {
     "check_args": attr.string_list(),
     "local_lean": attr.string(),
     "forbid_sorry_axiom": attr.bool(),
+    "source_cwd": attr.bool(),
+    "declarations": attr.label(allow_single_file = True),
     "_cache": attr.label(default = Label("@ifrl_lean_artifacts//:artifacts")),
     "_template": attr.label(default = Label("//bazel/lean:lean_check.sh"), allow_single_file = True),
 }
 
 lean_check_test = rule(implementation = _launcher, attrs = _attrs, test = True)
 lean_check_runner = rule(implementation = _launcher, attrs = _attrs, executable = True)
+
+# These tools run on the same Linux platform as the proof compiler. A
+# genrule.tools edge would switch their whole runfiles closure to the exec
+# configuration and compile the proofs again. Consume the target-configured
+# FilesToRunProvider, including its closed import runfiles, instead.
+def _capture(ctx):
+    runner = ctx.attr.runner[DefaultInfo].files_to_run
+    out = ctx.outputs.out
+    command = """
+set -eu
+if [ "$3" = LeanExport ] || [ "$3" = LeanSelectedExport ]; then
+    "$1" > "$2"
+    test -s "$2"
+else
+    "$1"
+    printf '%s\\n' "$3" > "$2"
+fi
+"""
+    ctx.actions.run_shell(
+        command = command,
+        tools = [runner],
+        outputs = [out],
+        arguments = [runner.executable.path, out.path, ctx.attr.kind],
+        env = {"PATH": "/bin:/usr/bin:/run/current-system/sw/bin", "LEAN_NUM_THREADS": "2"},
+        mnemonic = ctx.attr.kind,
+        progress_message = ctx.attr.kind + " %{label}",
+    )
+
+_capture_runner = rule(
+    implementation = _capture,
+    attrs = {
+        "runner": attr.label(mandatory = True),
+        "out": attr.output(mandatory = True),
+        "kind": attr.string(mandatory = True, values = [
+            "LeanLint", "LeanAxioms", "LeanExport", "LeanSelectedExport",
+            "PaperLint", "PaperModules", "PaperAxioms",
+        ]),
+    },
+)
+
+def lean_check_action(name, kind, **kwargs):
+    """Run an independent check or selected export using target imports."""
+    runner = name + "_runner"
+    lean_check_runner(name = runner, tags = ["manual"], **kwargs)
+    _capture_runner(
+        name = name,
+        runner = ":" + runner,
+        kind = {"lint": "LeanLint", "axioms": "LeanAxioms"}.get(kind, kind),
+        out = name + (".out" if kind == "LeanSelectedExport" else ".ok"),
+    )
 
 def _export_runner(ctx):
     files = _runtime_files(ctx)
@@ -129,10 +183,13 @@ _lean_export_runner = rule(
     },
 )
 
-def lean_export(name, roots, deps):
+def lean_export(name, roots, deps, target_config = False):
     """Export the full environment for the supplied library sources."""
     runner = name + "_runner"
     _lean_export_runner(name = runner, roots = roots, deps = deps, tags = ["manual"])
+    if target_config:
+        _capture_runner(name = name, runner = ":" + runner, out = name + ".ndjson", kind = "LeanExport")
+        return
     native.genrule(
         name = name,
         tools = [":" + runner],

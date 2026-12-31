@@ -3,7 +3,7 @@ import copy
 import io
 import unittest
 
-from remote_verdict import KERNELS, verify
+from remote_verdict import KERNELS, records, require_actions, verify
 
 WORKER = "/nix/store/worker-lean"
 PATCHED = "patched-digest"
@@ -59,6 +59,26 @@ class RemoteVerdict(unittest.TestCase):
         nanoda["inputs"][1]["digest"]["hash"] = "stock"
         with self.assertRaises(ValueError):
             self.check(rows)
+
+
+    def test_duplicated_or_substituted_action(self):
+        def check(rows):
+            with contextlib.redirect_stdout(io.StringIO()):
+                require_actions(rows, "LeanModule", ["A", "B"], False)
+        first, second = [
+            {"mnemonic": "LeanModule", "targetLabel": "//:" + t, "runner": "remote"}
+            for t in ["A", "B"]
+        ]
+        check([first, second])
+        for bad in ([first, first], [first, second, first], [first],
+                    [first, dict(second, runner="local")], [first, dict(second, exitCode=1)]):
+            with self.subTest(rows=bad), self.assertRaises(ValueError):
+                check(bad)
+
+    def test_successive_log_records(self):
+        self.assertEqual(list(records(' {"a":1}\n {"b":2} ')), [{"a": 1}, {"b": 2}])
+        with self.assertRaises(ValueError):
+            list(records('{"a":1} {"b"'))
 
 
 if __name__ == "__main__":

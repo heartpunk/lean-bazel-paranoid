@@ -9,9 +9,27 @@ export LEAN_ABORT_ON_PANIC=1
 lean='%{lean}'
 export PATH="${lean%/*}:$PATH"
 cd "$runfiles/${TEST_WORKSPACE:-_main}"
+if [[ '%{source_cwd}' == 1 ]]; then
+  cd "$LEAN_SRC_PATH"
+  # PaperLib's module-system accepts a source header as a fallback and its
+  # linter can skip missing custom plugins. Require every artifact up front.
+  shopt -s globstar nullglob
+  sources=(Papers/**/*.lean)
+  (( ${#sources[@]} > 0 ))
+  for source in "${sources[@]}"; do test -s "$LEAN_PATH/${source%.lean}.olean"; done
+  if [[ '%{script}' == */run-runLinter.lean ]]; then
+    test -s "$LEAN_PATH/PaperLib/Meta/Linters.olean"
+    test -s "$LEAN_PATH/Batteries/Tactic/Lint.olean"
+  fi
+fi
 lean_command=("$lean")
 if [[ -n '%{script}' ]]; then
   lean_command+=(--run "$runfiles/%{script}")
+fi
+if [[ -n '%{declarations}' ]]; then
+  readarray -t declarations < "$runfiles/%{declarations}"
+  (( ${#declarations[@]} > 0 ))
+  exec "${lean_command[@]}" %{arguments} -- "${declarations[@]}"
 fi
 if [[ '%{audit}' != 1 ]]; then
   exec "${lean_command[@]}" %{arguments} "$@"
