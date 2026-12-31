@@ -14,6 +14,10 @@ from pathlib import Path
 RULES = Path(__file__).resolve().parents[2] / "bazel/lean"
 # Fail closed if a package changes its targets, source layout or options.
 PROFILES = {
+    "lean-bazel-paranoid": (
+        "e69b21169858f356586a1445bd9dbe0ef2989268576ec0b5397eb9eb835e195e",
+        "Replay",
+    ),
     "ifrl": (
         "03964c06a911260d2a38dfb96509c35ab7c7271ac3891b9feab52cd3082c3691",
         "LeanChecks",
@@ -507,7 +511,7 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
                     audits.append(":" + name)
             rules.append(f'test_suite(name="audit", tests={audits!r})')
             rules.append(f'lean_check_runner(name="paperlib", src="checks/CI.lean", deps=[":checks.CI"], local_lean={local_lean!r})')
-    target = ", target_config=True" if unified else ""
+    target = ", target_config=True" if unified or repo == "lean-bazel-paranoid" else ""
     rules.append(f'lean_export(name="portable", roots={sources!r}, deps={deps!r}{target})')
     if not worker or patched_nanoda:
         nanoda = ', nanoda="//bazel/lean:nanoda_bin"' if patched_nanoda else ""

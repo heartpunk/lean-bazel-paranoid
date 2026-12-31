@@ -70,6 +70,18 @@ def require_actions(spawns, mnemonic, targets, force, remote=True):
           f"runners {dict(Counter(r['runner'] for r in rows))}")
 
 
+def verify_fixture(spawns, audit):
+    """Test the observed execution against the independent tests/replay inventory."""
+    for kind, targets in [
+        ("LeanModule", ["Replay", "Replay.Input", "Replay.Left", "Replay.Right"]),
+        ("LeanExport", ["portable"]),
+        ("LeanReplay", ["replay_" + name for name in KERNELS]),
+    ]:
+        require_actions(spawns, kind, targets, False, remote=False)
+    if "propext" not in audit.strip().removeprefix("axioms=").split(","):
+        raise ValueError("Expected the replay fixture to use propext")
+
+
 def verify_ci(spawns, modules, inventory, force, remote):
     require_actions(spawns, "LeanModule", modules + inventory["checks"] + inventory["tools"] + ["Export", "Main"], force, remote)
     require_actions(spawns, "LeanExport", ["portable"], force, remote)
@@ -126,6 +138,9 @@ def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"
 
 if __name__ == "__main__":
     spawns = list(execution_log(Path(sys.argv[1])))
+    if sys.argv[2:] == ["fixture"]:
+        verify_fixture(spawns, Path("bazel-bin/replay.axioms.ok").read_text())
+        sys.exit(0)
     modules = [m["module"] for m in json.loads(Path("module-inventory.json").read_text())]
     force = sys.argv[4] == "true"
     if len(sys.argv) == 6 and sys.argv[5] == "ci":
