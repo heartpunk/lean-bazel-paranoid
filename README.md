@@ -13,10 +13,21 @@ cd WORKSPACE
 bazel build --incompatible_autoload_externally= //:proofs //:replay
 ```
 
-Profiles are exact admitted Lake configurations. IFRL and its existing consumer
-profiles retain their original behavior. `formalized-papers` covers the root
-library inventory plus check modules; `formalized-paper` covers each admitted
-standalone Lake package. `//:checks` and `//:audit` are root paper targets.
+IFRL and its existing consumer profiles retain their exact Lake file pins.
+For `formalized-papers`, the root profile checks the four original libraries
+and one default library for every tracked paper. Each new library supplies
+a source directory under `arxiv`, `journals` or `other` and the same
+`Papers.<slug>.+` glob as its standalone `formalized-paper` package.
+The slug replaces hyphens in the package name with underscores. The root
+and standalone inventories must each cover all tracked proof sources.
+
+Adding papers within this layout requires no shared workflow revision.
+The two supported standalone option sets, PaperLib dependency and root
+settings are explicit in `ci/lean-paranoid/graph.py`. Review changes to
+these settings in this repository. Run the regression suite with
+`python3 -B ci/lean-paranoid/test_paper_profiles.py`.
+
+`//:checks` and `//:audit` are root paper targets.
 The workspace inventory and `artifacts.py` support a separate standalone
 package check without recompiling first-party sources under Lake.
 

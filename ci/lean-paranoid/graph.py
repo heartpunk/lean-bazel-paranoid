@@ -59,17 +59,98 @@ def regular(base, path):
     return path.read_text()
 
 
-PAPER_STANDALONE_PROFILES = {
-    "2646cdbcc767200f6c853f744ffe439a372b0cfd670e6752ee3f89ae6f91dd43",
-    "967332ad2b91850b371646216e5bf9874d580bcc58923734b77c14b01d0bed99",
-    "8d665efa84c10872aac8c79f606c361b06133201ce17602e3b6b4b745f92252b",
-    "abe791c780fc809c876f70c9364edca3a334f768ae3fbb2cebd81a5b61bd40c5",
-    "505d81800eca6780016a6e5bc1eaeb9d06b6b608504a5800eed0587408a24004",
-    "da1f386063a00d5ea57657787eb78d54ea39a2641d3ae2614a252ba345b50f28",
-    "c59af4b8c39784abf1bf52f18ea2160072662aa2035c275d1a197f36a2381bfb",
-    "7c3349228c0d0a259004b66f5d207556f6123c387bcb832aba5f4d6b0c76e1e3",
-    "6a651176b4decc2c33674f2cab73ef9573e043fdc34f1e0ecf1521c0609e8f84",
+# The compiler settings and dependency contract are reviewed here. Target
+# names and the number of papers belong to the consuming repository.
+PAPERLIB = {
+    "name": "PaperLib",
+    "git": "https://github.com/google-deepmind/formal-papers",
+    "rev": "6fbdced1be1cb1154052f19f5ca64052e32dc819",
 }
+ROOT_OPTIONS = {"autoImplicit": False, "relaxedAutoImplicit": False}
+PAPER_OPTIONS = {**ROOT_OPTIONS, "warningAsError": True, "warn": {"sorry": True}}
+LINTED_OPTIONS = {
+    **PAPER_OPTIONS,
+    "pp": {"unicode": {"fun": True}},
+    "maxSynthPendingDepth": 3,
+    "weak": {"linter": {
+        "flexible": True, "mathlibStandardSet": True, "sorryStatement": True,
+        "structurePropField": True,
+        "style": {"header": False, "longFile": 1500, "longFileDefValue": 1500},
+    }},
+}
+
+
+def check_settings(actual, *allowed):
+    # Python equality alone treats true and 1 as equal. Compare typed TOML
+    # values before flattening, so dotted keys cannot shadow nested options.
+    if not any(json.dumps(actual, sort_keys=True) == json.dumps(want, sort_keys=True)
+               for want in allowed):
+        raise ValueError("unsupported Lake settings or dependencies in paper profile")
+
+
+def paper_library(target, slug):
+    return {"name": target, "roots": [], "globs": [f"Papers.{slug}.+"]}
+
+
+def validate_paper(project, lake, standalone):
+    settings = lake.copy()
+    targets = settings.pop("defaultTargets")
+    libs = settings.pop("lean_lib")
+    package = settings.pop("name")
+    options = settings.pop("leanOptions")
+    if standalone:
+        check_settings(settings, {
+            "platformIndependent": True, "enableArtifactCache": True,
+            "restoreAllArtifacts": True, "require": [PAPERLIB],
+        })
+        check_settings(options, PAPER_OPTIONS, LINTED_OPTIONS)
+        if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", package):
+            raise ValueError("invalid paper package name")
+        slug = package.replace("-", "_")
+        target = "Papers_" + slug
+        if targets != [target] or libs != [paper_library(target, slug)]:
+            raise ValueError("expected the standalone paper namespace")
+        return
+
+    check_settings(settings, {
+        "version": "0.1.0", "keywords": ["math", "formalization"],
+        "packagesDir": ".lake/packages",
+    })
+    check_settings(options, ROOT_OPTIONS)
+    if package != "formalized-papers":
+        raise ValueError("unexpected paper workspace")
+    names = [lib["name"] for lib in libs]
+    if (not isinstance(targets, list) or len(set(names)) != len(names)
+            or len(targets) != len(names) or set(targets) != set(names)):
+        raise ValueError("expected every library exactly once in default targets")
+
+    # The four original top-level libraries use Lake's implicit root. Every
+    # additional paper must have a matching tracked standalone package.
+    core = {"King1976", "ICTAC", "TCS", "Comparison"}
+    papers = set()
+    for lib in libs:
+        name = lib["name"]
+        if name in core and lib == {"name": name}:
+            core.remove(name)
+            continue
+        src = lib.get("srcDir", "")
+        if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name)
+                or not re.fullmatch(r"(?:arxiv|journals|other)/[a-z0-9][a-z0-9.-]*", src)
+                or src in papers):
+            raise ValueError(f"invalid or duplicate paper library: {name}")
+        papers.add(src)
+        root = project / src
+        regular(project, root / "formalization.yaml")
+        child = tomllib.loads(regular(project, root / "lakefile.toml"))
+        validate_paper(root, child, True)
+        if lib != {"srcDir": src, **paper_library(name, child["name"].replace("-", "_"))}:
+            raise ValueError(f"expected the same root and standalone namespace for {src}")
+    manifests = subprocess.check_output(
+        ["git", "-C", str(project), "ls-files", "-z", "--", "*/formalization.yaml"]
+    )
+    tracked = {str(Path(os.fsdecode(p)).parent) for p in manifests.split(b"\0") if p}
+    if core or not papers or papers != tracked:
+        raise ValueError("paper libraries differ from the tracked package inventory")
 
 
 def flatten_options(options, prefix=""):
@@ -84,14 +165,8 @@ def flatten_options(options, prefix=""):
 
 
 def paper_modules(project, standalone=False):
-    # Only this reviewed Lake configuration is admitted; additions or changed
-    # options require review of this profile, as with the original IFRL profiles.
-    config = regular(project, project / "lakefile.toml")
-    digest = hashlib.sha256(config.encode()).hexdigest()
-    admitted = PAPER_STANDALONE_PROFILES if standalone else {"260eda9dba63c1f711127a0ebfecec3e78834bfdfd6e0c80b06ce236c75423e6"}
-    if digest not in admitted:
-        raise ValueError("review the changed formalized-papers default module profile")
-    lake = tomllib.loads(config)
+    lake = tomllib.loads(regular(project, project / "lakefile.toml"))
+    validate_paper(project, lake, standalone)
     package = lake["name"]
     opts = flatten_options(lake.get("leanOptions", {}))
     if not standalone:
@@ -103,10 +178,7 @@ def paper_modules(project, standalone=False):
         })
     modules = {}
     roots = []
-    default = set(lake["defaultTargets"])
     libs = {lib["name"]: lib for lib in lake["lean_lib"]}
-    if default != set(libs):
-        raise ValueError("expected all declared paper libraries in default targets")
     for target in lake["defaultTargets"]:
         lib = libs[target]
         directory = project / lib.get("srcDir", ".")
@@ -120,9 +192,11 @@ def paper_modules(project, standalone=False):
                 raise ValueError("unsupported Lake glob: " + glob)
             stem = directory / glob[:-2].replace(".", "/")
             files.extend(sorted(stem.rglob("*.lean")))
+        if not files:
+            raise ValueError(f"empty paper library: {target}")
         for path in files:
             module = ".".join(path.relative_to(directory).with_suffix("").parts)
-            if module in modules or not re.fullmatch(r"[\w.]+", module):
+            if module in modules or not re.fullmatch(r"\w+(?:\.\w+)*", module):
                 raise ValueError("duplicate or unsupported module: " + module)
             regular(project, path)
             modules[module] = (path, package)
