@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import unittest
@@ -26,7 +28,10 @@ class Receipt(unittest.TestCase):
                 "BAZEL": json.dumps(read(root, "bazel")),
                 "LAKE": json.dumps(read(log, "lake")),
             }
-            compare(env)
+            # The workflow runs this test immediately before comparing real receipts.
+            # Keep a synthetic success out of the job's verdict log.
+            with contextlib.redirect_stdout(io.StringIO()):
+                compare(env)
             for side in ("BAZEL", "LAKE"):
                 for state in ["failure", "cancelled", "skipped", ""]:
                     with self.assertRaises(ValueError):
