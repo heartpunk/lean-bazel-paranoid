@@ -37,7 +37,11 @@ def execution_log(path):
 
 
 def label(record):
-    return record.get("targetLabel", "").split("//:")[-1]
+    target = record.get("targetLabel", "")
+    for prefix in ("//:", "@@//:", "@@_main//:"):
+        if target.startswith(prefix):
+            return target.removeprefix(prefix)
+    return ""
 
 
 def accepted(record, force):
@@ -60,8 +64,8 @@ def require_actions(spawns, mnemonic, targets, force, remote=True):
     for row in rows:
         if remote and not accepted(row, force):
             raise ValueError(f"Unexpected {mnemonic} runner or status: {label(row)}")
-        if not remote and (row.get("status") or row.get("exitCode", 0)):
-            raise ValueError(f"Failed {mnemonic} action: {label(row)}")
+        if not remote and (row.get("runner") != "local" or row.get("status") or row.get("exitCode", 0)):
+            raise ValueError(f"Unexpected local {mnemonic} runner or status: {label(row)}")
     print(f"{mnemonic}: {len(actual)} distinct actions, no duplicates, "
           f"runners {dict(Counter(r['runner'] for r in rows))}")
 
@@ -79,10 +83,8 @@ def verify_ci(spawns, modules, inventory, force, remote):
         require_actions(spawns, kind, ["ICTAC" + suffix, "TCS" + suffix], force, remote and kind == "LeanSelectedExport")
 
 
-def verify(spawns, patched_digest, worker, count, force, export_kind="Genrule"):
-    compiled = [r for r in spawns if r.get("mnemonic") == "LeanModule"]
-    if len(compiled) != count or not all(accepted(r, force) for r in compiled):
-        raise ValueError("Missing or nonremote proof compilation")
+def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"):
+    require_actions(spawns, "LeanModule", modules, force)
     export = [r for r in spawns if label(r) == "portable" and r.get("mnemonic") == export_kind]
     if len(export) != 1 or not accepted(export[0], force):
         raise ValueError("Missing or nonremote portable export")
@@ -119,7 +121,7 @@ def verify(spawns, patched_digest, worker, count, force, export_kind="Genrule"):
         raise ValueError("Replay targets did not consume the same export digest")
     print(f"Shared portable export SHA-256: {next(iter(export_digests))}")
     print(f"Declared patched Nanoda SHA-256: {patched_digest}")
-    print(f"Remote proof modules: {len(compiled)}; portable export: {export[0]['runner']}")
+    print(f"Remote proof modules: {len(modules)}; portable export: {export[0]['runner']}")
 
 
 if __name__ == "__main__":
@@ -137,9 +139,8 @@ if __name__ == "__main__":
             # replay verdict. Only the proof imports feed the portable export.
             roots = set(modules)
             spawns = [s for s in spawns if s.get("mnemonic") != "LeanModule" or label(s) in roots]
-            require_actions(spawns, "LeanModule", modules, force)
-            verify(spawns, patched, sys.argv[3], len(modules), force, "LeanExport")
+            verify(spawns, patched, sys.argv[3], modules, force, "LeanExport")
         else:
-            verify(spawns, patched, sys.argv[3], len(modules), force)
+            verify(spawns, patched, sys.argv[3], modules, force)
     else:
         raise ValueError("missing replay worker prefix")

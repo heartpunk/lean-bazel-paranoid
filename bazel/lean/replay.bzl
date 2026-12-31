@@ -77,8 +77,15 @@ _lean_replay = rule(
     },
 )
 
-def lean_paranoid(name, export, nanoda = None):
-    """Six kernel targets and one axiom target depend on the same export."""
+def lean_paranoid(name, export, nanoda = None, **kwargs):
+    """Six kernel targets and one axiom target depend on the same export.
+
+    Args:
+        name: Aggregate target name and prefix for individual checks.
+        export: The shared portable Lean export.
+        nanoda: Optional declared executable for the patched checker.
+        **kwargs: Common attributes such as tags, testonly and visibility.
+    """
     targets = []
     for kernel in _KERNELS.keys() + ["nanoda", "axioms"]:
         target = name + "_" + kernel.replace("-", "_")
@@ -88,6 +95,7 @@ def lean_paranoid(name, export, nanoda = None):
             kernel = kernel,
             output_stem = name,
             nanoda = nanoda if kernel == "nanoda" else None,
+            **kwargs
         )
         targets.append(":" + target)
-    native.filegroup(name = name, srcs = targets)
+    native.filegroup(name = name, srcs = targets, **kwargs)

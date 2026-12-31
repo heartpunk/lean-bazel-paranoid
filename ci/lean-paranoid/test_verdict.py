@@ -3,13 +3,14 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from verdict import KERNELS, compare, read
 
 
 class Receipt(unittest.TestCase):
+    @patch.dict(os.environ, GITHUB_SHA="sha", TARGET="Ayxg")
     def test_gate(self):
-        os.environ.update(GITHUB_SHA="sha", TARGET="Ayxg")
         with TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "lake.log"

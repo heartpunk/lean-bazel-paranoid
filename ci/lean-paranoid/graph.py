@@ -81,12 +81,19 @@ LINTED_OPTIONS = {
 }
 
 
-def check_settings(actual, *allowed):
+def check_settings(actual, *allowed, context="Lake settings or dependencies in paper profile"):
     # Python equality alone treats true and 1 as equal. Compare typed TOML
     # values before flattening, so dotted keys cannot shadow nested options.
     if not any(json.dumps(actual, sort_keys=True) == json.dumps(want, sort_keys=True)
                for want in allowed):
-        raise ValueError("unsupported Lake settings or dependencies in paper profile")
+        raise ValueError("unsupported " + context)
+
+
+def require_toml(project):
+    # Lake 4.36 resolveConfigFile prefers lakefile.lean when both exist.
+    alternative = project / "lakefile.lean"
+    if alternative.exists() or alternative.is_symlink():
+        raise ValueError(f"unexpected lakefile.lean in TOML profile: {project}")
 
 
 def paper_library(target, slug):
@@ -94,6 +101,7 @@ def paper_library(target, slug):
 
 
 def validate_paper(project, lake, standalone):
+    require_toml(project)
     settings = lake.copy()
     targets = settings.pop("defaultTargets")
     libs = settings.pop("lean_lib")
@@ -232,6 +240,13 @@ def standalone_inputs(project, modules):
     """Prove that composing the standalone graphs covers the root paper sources exactly."""
     lake = tomllib.loads(regular(project, project / "lakefile.toml"))
     check_settings(lake["leanOptions"], LINTED_OPTIONS)
+    # Child locks are checked by the consumer before it stages PaperLib.
+    # Only the empty root lock is valid for this combined graph.
+    manifest = json.loads(regular(project, project / "lake-manifest.json"))
+    check_settings(manifest, {
+        "version": "1.3.0", "packagesDir": ".lake/packages", "packages": [],
+        "name": "«formalized-papers»", "lakeDir": ".lake", "fixedToolchain": False,
+    }, context="root manifest for formalized-papers-ci")
     owners = {}
     papers = {}
     for lib in lake["lean_lib"]:
@@ -329,6 +344,8 @@ def graph(project, repo, declaration, workspace, worker=False, local_lean="", pa
         libraries = [(project, package, "")]
     else:
         digest, targets = PROFILES[repo]
+        if repo == "ifrl":
+            require_toml(project)
         config = regular(
             project, project / ("lakefile.toml" if repo == "ifrl" else "lakefile.lean")
         )

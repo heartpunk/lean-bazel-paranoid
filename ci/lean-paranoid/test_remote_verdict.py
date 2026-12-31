@@ -12,7 +12,7 @@ EXPORT = "export-digest"
 
 def fixture():
     rows = [
-        {"mnemonic": "LeanModule", "runner": "remote"},
+        {"mnemonic": "LeanModule", "runner": "remote", "targetLabel": "//:Proof"},
         {"mnemonic": "Genrule", "targetLabel": "//:portable", "runner": "remote"},
     ]
     for name, binary in KERNELS.items():
@@ -29,10 +29,27 @@ def fixture():
 class RemoteVerdict(unittest.TestCase):
     def check(self, rows, force=True):
         with contextlib.redirect_stdout(io.StringIO()):
-            verify(rows, PATCHED, WORKER, 1, force)
+            verify(rows, PATCHED, WORKER, ["Proof"], force)
 
     def test_complete(self):
         self.check(fixture())
+
+    def test_same_count_different_compilation_is_not_a_replay(self):
+        for label in ("//:Other", "//another:Proof", "@other//:Proof", "Proof", ""):
+            with self.subTest(label=label):
+                rows = fixture()
+                rows[0]["targetLabel"] = label
+                with self.assertRaises(ValueError):
+                    self.check(rows)
+
+    def test_local_action_runner(self):
+        row = {"mnemonic": "PaperMetadata", "targetLabel": "//:audit", "runner": "local"}
+        with contextlib.redirect_stdout(io.StringIO()):
+            require_actions([row], "PaperMetadata", ["audit"], False, remote=False)
+            for runner in ("", "remote", "remote cache hit"):
+                with self.subTest(runner=runner), self.assertRaises(ValueError):
+                    require_actions([dict(row, runner=runner)], "PaperMetadata", ["audit"],
+                                    False, remote=False)
 
     def test_local_or_cache_cannot_satisfy_uncached(self):
         for runner in ("local", "remote cache hit"):

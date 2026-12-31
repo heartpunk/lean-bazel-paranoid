@@ -125,6 +125,25 @@ globs = ["Papers.{name}.+"]
         with self.assertRaisesRegex(ValueError, "proof module inventory"):
             paper_modules(self.repo)
 
+    def test_reject_shadowed_lakefile(self):
+        child = self.repo / "other/alpha"
+        for root in (self.repo, child):
+            shadow = root / "lakefile.lean"
+            for symlink in (False, True):
+                with self.subTest(root=root, symlink=symlink):
+                    if symlink:
+                        shadow.symlink_to("missing")
+                    else:
+                        shadow.write_text("import Lake\n")
+                    try:
+                        with self.assertRaisesRegex(ValueError, "lakefile.lean"):
+                            paper_modules(self.repo)
+                        if root == child:
+                            with self.assertRaisesRegex(ValueError, "lakefile.lean"):
+                                paper_modules(child, standalone=True)
+                    finally:
+                        shadow.unlink()
+
     def test_missing_package(self):
         self.add_papers("alpha", "beta")
         self.add_papers("alpha")
@@ -133,6 +152,12 @@ globs = ["Papers.{name}.+"]
 
     def align(self):
         self.add_papers("alpha", "beta")
+        self.manifest = self.repo / "lake-manifest.json"
+        self.manifest.write_text(json.dumps({
+            "version": "1.3.0", "packagesDir": ".lake/packages", "packages": [],
+            "name": "«formalized-papers»", "lakeDir": ".lake", "fixedToolchain": False,
+        }))
+        self.git("add", "lake-manifest.json")
         for config in self.repo.rglob("lakefile.toml"):
             extra = """
 pp.unicode.fun = true
@@ -173,6 +198,16 @@ weak.linter.style.longFileDefValue = 1500
         (self.repo / "other/beta/Papers/beta/Result.lean").write_text("import Papers.alpha.Result\n")
         with self.assertRaisesRegex(ValueError, "escapes package"):
             prepare(self.repo, "formalized-papers-ci", "", self.base / "bad", "/usr", "direct")
+
+    def test_root_lock_matches_dependency_free_workspace(self):
+        self.align()
+        manifest = json.loads(self.manifest.read_text())
+        for key, value in [("name", "other"), ("packages", [{"name": "drift"}]),
+                           ("fixedToolchain", 0), ("packagesDir", "elsewhere")]:
+            with self.subTest(key=key):
+                self.manifest.write_text(json.dumps({**manifest, key: value}))
+                with self.assertRaisesRegex(ValueError, "root manifest"):
+                    prepare(self.repo, "formalized-papers-ci", "", self.base / key, "/usr", "direct")
 
     def test_compiler_drift(self):
         with self.assertRaisesRegex(ValueError, "unsupported Lake settings"):
