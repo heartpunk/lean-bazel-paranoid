@@ -3,16 +3,19 @@
 load("@ifrl_lean_tools//:tools.bzl", "LEAN")
 load(":defs.bzl", "LeanModuleInfo")
 
-_LeanRunfiles = provider(fields = ["entries"])
+_LeanRunfilesInfo = provider(
+    "Runfiles paths, artifacts and precedence for a checker's import closure.",
+    fields = ["entries"],
+)
 
 _ARTIFACT_SUFFIXES = [".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig"]
 
 def _collect(target, ctx):
     transitive = [
-        dep[_LeanRunfiles].entries
+        dep[_LeanRunfilesInfo].entries
         for attr_name in ["deps", "srcs", "transitive_deps"]
         for dep in getattr(ctx.rule.attr, attr_name, [])
-        if _LeanRunfiles in dep
+        if _LeanRunfilesInfo in dep
     ]
     entries = []
     if LeanModuleInfo in target:
@@ -29,7 +32,7 @@ def _collect(target, ctx):
                     entries.append(("imports/" + stem + suffix, file, priority))
         if source != None:
             entries.append(("sources/" + stem + ".lean", source, priority))
-    return [_LeanRunfiles(entries = depset(entries, transitive = transitive))]
+    return [_LeanRunfilesInfo(entries = depset(entries, transitive = transitive))]
 
 _runtime_aspect = aspect(implementation = _collect, attr_aspects = ["deps", "srcs", "transitive_deps"])
 
@@ -42,7 +45,7 @@ def _runtime_files(ctx):
     files = {}
     priorities = {}
     for dep in ctx.attr.deps:
-        for path, file, priority in dep[_LeanRunfiles].entries.to_list():
+        for path, file, priority in dep[_LeanRunfilesInfo].entries.to_list():
             current = priorities.get(path, -1)
             if priority == current and files[path] != file:
                 fail("Multiple Lean artifacts supply {}: {} and {}".format(path, files[path].path, file.path))
@@ -132,8 +135,13 @@ _capture_runner = rule(
         "runner": attr.label(mandatory = True),
         "out": attr.output(mandatory = True),
         "kind": attr.string(mandatory = True, values = [
-            "LeanLint", "LeanAxioms", "LeanExport", "LeanSelectedExport",
-            "PaperLint", "PaperModules", "PaperAxioms",
+            "LeanLint",
+            "LeanAxioms",
+            "LeanExport",
+            "LeanSelectedExport",
+            "PaperLint",
+            "PaperModules",
+            "PaperAxioms",
         ]),
     },
 )
@@ -184,7 +192,14 @@ _lean_export_runner = rule(
 )
 
 def lean_export(name, roots, deps, target_config = False):
-    """Export the full environment for the supplied library sources."""
+    """Export the full environment for the supplied library sources.
+
+    Args:
+        name: Output target and file stem.
+        roots: Source files whose modules should be exported.
+        deps: Compiled modules providing the matching sources and imports.
+        target_config: Reuse target artifacts when host and target agree.
+    """
     runner = name + "_runner"
     _lean_export_runner(name = runner, roots = roots, deps = deps, tags = ["manual"])
     if target_config:
