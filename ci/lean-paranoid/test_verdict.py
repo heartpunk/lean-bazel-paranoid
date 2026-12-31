@@ -56,9 +56,7 @@ class Receipt(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read(root, "bazel")
                 marker.write_text(k + "\n")
-                log.write_text(
-                    "\n".join(accepts[:i] + accepts[i + 1 :] + ["Uses no axioms"])
-                )
+                log.write_text("\n".join(accepts[:i] + accepts[i + 1 :] + ["Uses no axioms"]))
                 with self.assertRaises(ValueError):
                     read(log, "lake")
             audit.write_text("")

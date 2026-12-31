@@ -21,8 +21,15 @@ def fixture():
         if name == "nanoda":
             command = ["bazel/lean/nanoda_bin"]
             inputs.append({"path": command[0], "digest": {"hash": PATCHED}})
-        rows.append({"mnemonic": "LeanReplay", "targetLabel": "//:replay_" + name,
-                     "runner": "remote", "inputs": inputs, "commandArgs": command})
+        rows.append(
+            {
+                "mnemonic": "LeanReplay",
+                "targetLabel": "//:replay_" + name,
+                "runner": "remote",
+                "inputs": inputs,
+                "commandArgs": command,
+            }
+        )
     return rows
 
 
@@ -48,8 +55,9 @@ class RemoteVerdict(unittest.TestCase):
             require_actions([row], "PaperMetadata", ["audit"], False, remote=False)
             for runner in ("", "remote", "remote cache hit"):
                 with self.subTest(runner=runner), self.assertRaises(ValueError):
-                    require_actions([dict(row, runner=runner)], "PaperMetadata", ["audit"],
-                                    False, remote=False)
+                    require_actions(
+                        [dict(row, runner=runner)], "PaperMetadata", ["audit"], False, remote=False
+                    )
 
     def test_local_or_cache_cannot_satisfy_uncached(self):
         for runner in ("local", "remote cache hit"):
@@ -77,18 +85,23 @@ class RemoteVerdict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check(rows)
 
-
     def test_duplicated_or_substituted_action(self):
         def check(rows):
             with contextlib.redirect_stdout(io.StringIO()):
                 require_actions(rows, "LeanModule", ["A", "B"], False)
+
         first, second = [
             {"mnemonic": "LeanModule", "targetLabel": "//:" + t, "runner": "remote"}
             for t in ["A", "B"]
         ]
         check([first, second])
-        for bad in ([first, first], [first, second, first], [first],
-                    [first, dict(second, runner="local")], [first, dict(second, exitCode=1)]):
+        for bad in (
+            [first, first],
+            [first, second, first],
+            [first],
+            [first, dict(second, runner="local")],
+            [first, dict(second, exitCode=1)],
+        ):
             with self.subTest(rows=bad), self.assertRaises(ValueError):
                 check(bad)
 

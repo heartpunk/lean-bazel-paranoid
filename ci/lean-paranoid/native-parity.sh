@@ -23,5 +23,8 @@ contents = json.loads(pathlib.Path(config).read_text())
 contents["export_file_path"] = "portable.ndjson"
 (root / "config.json").write_text(json.dumps(contents))
 PYTHON
-(cd "$native"; "$native/tools/nanoda_bin" config.json)
+(
+  cd "$native"
+  "$native/tools/nanoda_bin" config.json
+)
 echo 'Native patched Nanoda accepts the same export as remote portable patched Nanoda'

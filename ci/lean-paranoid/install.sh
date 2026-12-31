@@ -7,8 +7,8 @@ case "$1" in
     cd "$RUNNER_TEMP"
     ELAN_HOME=$(mktemp -d "$RUNNER_TEMP/elan.XXXXXXXX")
     export ELAN_HOME
-    echo "ELAN_HOME=$ELAN_HOME" >> "$GITHUB_ENV"
-    echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+    echo "ELAN_HOME=$ELAN_HOME" >>"$GITHUB_ENV"
+    echo "$ELAN_HOME/bin" >>"$GITHUB_PATH"
     curl -fsSL --retry 3 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
     echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz" | sha256sum -c
     tar xzf elan.tar.gz

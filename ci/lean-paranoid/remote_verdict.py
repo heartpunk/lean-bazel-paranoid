@@ -1,8 +1,9 @@
 """Verify the actual runner and inputs of each worker replay action."""
+
 import hashlib
 import json
-from collections import Counter
 import sys
+from collections import Counter
 from pathlib import Path
 
 KERNELS = {
@@ -47,8 +48,7 @@ def label(record):
 def accepted(record, force):
     runner = record.get("runner")
     return (
-        (runner == "remote" or
-         (not force and runner == "remote cache hit"))
+        (runner == "remote" or (not force and runner == "remote cache hit"))
         and (not force or not record.get("cacheHit", False))
         and not record.get("status")
         and not record.get("exitCode", 0)
@@ -64,10 +64,14 @@ def require_actions(spawns, mnemonic, targets, force, remote=True):
     for row in rows:
         if remote and not accepted(row, force):
             raise ValueError(f"Unexpected {mnemonic} runner or status: {label(row)}")
-        if not remote and (row.get("runner") != "local" or row.get("status") or row.get("exitCode", 0)):
+        if not remote and (
+            row.get("runner") != "local" or row.get("status") or row.get("exitCode", 0)
+        ):
             raise ValueError(f"Unexpected local {mnemonic} runner or status: {label(row)}")
-    print(f"{mnemonic}: {len(actual)} distinct actions, no duplicates, "
-          f"runners {dict(Counter(r['runner'] for r in rows))}")
+    print(
+        f"{mnemonic}: {len(actual)} distinct actions, no duplicates, "
+        f"runners {dict(Counter(r['runner'] for r in rows))}"
+    )
 
 
 def verify_fixture(spawns, audit):
@@ -83,7 +87,13 @@ def verify_fixture(spawns, audit):
 
 
 def verify_ci(spawns, modules, inventory, force, remote):
-    require_actions(spawns, "LeanModule", modules + inventory["checks"] + inventory["tools"] + ["Export", "Main"], force, remote)
+    require_actions(
+        spawns,
+        "LeanModule",
+        modules + inventory["checks"] + inventory["tools"] + ["Export", "Main"],
+        force,
+        remote,
+    )
     require_actions(spawns, "LeanExport", ["portable"], force, remote)
     for kind, mnemonic in [("lint", "LeanLint"), ("axioms", "LeanAxioms")]:
         require_actions(spawns, mnemonic, inventory["audits"][kind], force, remote)
@@ -91,8 +101,17 @@ def verify_ci(spawns, modules, inventory, force, remote):
     for mnemonic in ("PaperLint", "PaperModules", "PaperAxioms"):
         require_actions(spawns, mnemonic, [mnemonic + "_" + slug for slug in slugs], force, remote)
     require_actions(spawns, "PaperMetadata", ["metadata_" + slug for slug in slugs], False, False)
-    for kind, suffix in [("LeanSelectedExport", "_selected_export"), ("RocqComparison", "_comparison")]:
-        require_actions(spawns, kind, ["ICTAC" + suffix, "TCS" + suffix], force, remote and kind == "LeanSelectedExport")
+    for kind, suffix in [
+        ("LeanSelectedExport", "_selected_export"),
+        ("RocqComparison", "_comparison"),
+    ]:
+        require_actions(
+            spawns,
+            kind,
+            ["ICTAC" + suffix, "TCS" + suffix],
+            force,
+            remote and kind == "LeanSelectedExport",
+        )
 
 
 def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"):
@@ -111,10 +130,10 @@ def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"
         r = by_name["replay_" + name]
         if not accepted(r, force):
             raise ValueError("Nonremote or rejected replay target: " + name)
-        paths = {item["path"]: item.get("digest", {}).get("hash")
-                 for item in r.get("inputs", [])}
-        shared = [digest for path, digest in paths.items()
-                  if path.endswith("/portable.ndjson") and digest]
+        paths = {item["path"]: item.get("digest", {}).get("hash") for item in r.get("inputs", [])}
+        shared = [
+            digest for path, digest in paths.items() if path.endswith("/portable.ndjson") and digest
+        ]
         if len(shared) != 1:
             raise ValueError("Missing export digest for " + name)
         export_digests.update(shared)
@@ -126,9 +145,11 @@ def verify(spawns, patched_digest, worker, modules, force, export_kind="Genrule"
         elif worker + "/bin/" + executable not in commands:
             raise ValueError("Unexpected checker executable for " + name)
         metrics = r.get("metrics", {})
-        print(f"Replay {name}: {r['runner']}; "
-              f"client spawn start={metrics.get('startTime', 'unavailable')}; "
-              f"remote process duration={metrics.get('executionWallTime', 'unavailable')}")
+        print(
+            f"Replay {name}: {r['runner']}; "
+            f"client spawn start={metrics.get('startTime', 'unavailable')}; "
+            f"remote process duration={metrics.get('executionWallTime', 'unavailable')}"
+        )
     if len(export_digests) != 1:
         raise ValueError("Replay targets did not consume the same export digest")
     print(f"Shared portable export SHA-256: {next(iter(export_digests))}")

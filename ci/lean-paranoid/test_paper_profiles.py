@@ -81,21 +81,35 @@ globs = ["Papers.{name}.+"]
 
     def inventory(self, path, profile, name):
         out = self.base / name
-        subprocess.run([
-            sys.executable, "-I", str(Path(__file__).with_name("graph.py")),
-            str(path), profile, "", str(out), "/usr", "direct",
-        ], check=True, stdout=subprocess.PIPE)
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(Path(__file__).with_name("graph.py")),
+                str(path),
+                profile,
+                "",
+                str(out),
+                "/usr",
+                "direct",
+            ],
+            check=True,
+            stdout=subprocess.PIPE,
+        )
         return {row["module"] for row in json.loads((out / "module-inventory.json").read_text())}
 
     def test_growth(self):
         expected = set(CORE) | {"Papers.alpha.Result"}
         self.assertEqual(self.inventory(self.repo, "formalized-papers", "one"), expected)
         self.add_papers("alpha", "beta")
-        self.assertEqual(self.inventory(self.repo, "formalized-papers", "two"),
-                         expected | {"Papers.beta.Result"})
+        self.assertEqual(
+            self.inventory(self.repo, "formalized-papers", "two"), expected | {"Papers.beta.Result"}
+        )
         for paper in ("alpha", "beta"):
-            self.assertEqual(self.inventory(self.repo / "other" / paper, "formalized-paper", paper),
-                             {f"Papers.{paper}.Result"})
+            self.assertEqual(
+                self.inventory(self.repo / "other" / paper, "formalized-paper", paper),
+                {f"Papers.{paper}.Result"},
+            )
 
     def test_reject_changes(self):
         for file, before, after in [
@@ -153,10 +167,18 @@ globs = ["Papers.{name}.+"]
     def align(self):
         self.add_papers("alpha", "beta")
         self.manifest = self.repo / "lake-manifest.json"
-        self.manifest.write_text(json.dumps({
-            "version": "1.3.0", "packagesDir": ".lake/packages", "packages": [],
-            "name": "«formalized-papers»", "lakeDir": ".lake", "fixedToolchain": False,
-        }))
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "version": "1.3.0",
+                    "packagesDir": ".lake/packages",
+                    "packages": [],
+                    "name": "«formalized-papers»",
+                    "lakeDir": ".lake",
+                    "fixedToolchain": False,
+                }
+            )
+        )
         self.git("add", "lake-manifest.json")
         for config in self.repo.rglob("lakefile.toml"):
             extra = """
@@ -195,19 +217,27 @@ weak.linter.style.longFileDefValue = 1500
 
     def test_no_cross_paper_imports(self):
         self.align()
-        (self.repo / "other/beta/Papers/beta/Result.lean").write_text("import Papers.alpha.Result\n")
+        (self.repo / "other/beta/Papers/beta/Result.lean").write_text(
+            "import Papers.alpha.Result\n"
+        )
         with self.assertRaisesRegex(ValueError, "escapes package"):
             prepare(self.repo, "formalized-papers-ci", "", self.base / "bad", "/usr", "direct")
 
     def test_root_lock_matches_dependency_free_workspace(self):
         self.align()
         manifest = json.loads(self.manifest.read_text())
-        for key, value in [("name", "other"), ("packages", [{"name": "drift"}]),
-                           ("fixedToolchain", 0), ("packagesDir", "elsewhere")]:
+        for key, value in [
+            ("name", "other"),
+            ("packages", [{"name": "drift"}]),
+            ("fixedToolchain", 0),
+            ("packagesDir", "elsewhere"),
+        ]:
             with self.subTest(key=key):
                 self.manifest.write_text(json.dumps({**manifest, key: value}))
                 with self.assertRaisesRegex(ValueError, "root manifest"):
-                    prepare(self.repo, "formalized-papers-ci", "", self.base / key, "/usr", "direct")
+                    prepare(
+                        self.repo, "formalized-papers-ci", "", self.base / key, "/usr", "direct"
+                    )
 
     def test_compiler_drift(self):
         with self.assertRaisesRegex(ValueError, "unsupported Lake settings"):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == bazel && "${REQUIRE_UNCACHED_REMOTE_REPLAY:-false}" == true &&
-      "${REMOTE_REPLAY:-false}" != true ]]; then
+  "${REMOTE_REPLAY:-false}" != true ]]; then
   echo "require-uncached-remote-replay requires remote-replay on a trusted event" >&2
   exit 2
 fi
@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 if [[ $1 == lake ]]; then
   lake check --paranoid 2>&1 | tee "$scratch/lake.log"
-  python3 -I "$here/verdict.py" lake "$scratch/lake.log" >> "$GITHUB_OUTPUT"
+  python3 -I "$here/verdict.py" lake "$scratch/lake.log" >>"$GITHUB_OUTPUT"
 else
   prefix=$(lean --print-prefix)
   [[ "$(realpath "$prefix")" == "$ELAN_HOME"/toolchains/* ]]
@@ -31,7 +31,7 @@ else
     test -n "${BUILDBUDDY_API_KEY:-}"
     umask 077
     printf 'build:buildbuddy --remote_header=x-buildbuddy-api-key=%s\nbuild:buildbuddy --bes_header=x-buildbuddy-api-key=%s\n' \
-      "$BUILDBUDDY_API_KEY" "$BUILDBUDDY_API_KEY" > "$scratch/auth.rc"
+      "$BUILDBUDDY_API_KEY" "$BUILDBUDDY_API_KEY" >"$scratch/auth.rc"
     unset BUILDBUDDY_API_KEY
     image=ghcr.io/heartpunk/ifrl-buildbuddy-worker@sha256:5e8c35447874a7736ac3d60631fd9ec8a207df471e734f90d7035112f7c76176
     worker=/nix/store/k1ldwi04jfaj1sn0p580lj0yhhdwngwx-lean
@@ -39,15 +39,15 @@ else
     test -x "$patched"
     python3 -I "$here/graph.py" "$PWD" formalized-papers "$DECLARATION" "$scratch/ws" "$prefix" worker "$worker" "$patched"
     cd "$scratch/ws"
-    flags=( --config=buildbuddy --remote_default_exec_properties="container-image=docker://$image"
+    flags=(--config=buildbuddy --remote_default_exec_properties="container-image=docker://$image"
       --strategy=RunfilesTree=local --shell_executable=/bin/bash --action_env=PATH=/bin:/usr/bin
       --incompatible_autoload_externally= --remote_upload_local_results=false
       --remote_cache_compression --experimental_remote_cache_chunking
       --noslim_profile --experimental_profile_include_target_label
       --experimental_profile_include_primary_output
-      --remote_grpc_log="$scratch/replay-grpc.log" --execution_log_json_file="$scratch/replay-exec.json" )
+      --remote_grpc_log="$scratch/replay-grpc.log" --execution_log_json_file="$scratch/replay-exec.json")
     if [[ "${REQUIRE_UNCACHED_REMOTE_REPLAY:-false}" == true ]]; then
-      flags+=( --noremote_accept_cached )
+      flags+=(--noremote_accept_cached)
     fi
     "$scratch/bazel" --batch --nosystem_rc --nohome_rc --noworkspace_rc --output_user_root="$scratch/output" \
       --bazelrc="$here/../../bazel/buildbuddy.bazelrc" --bazelrc="$scratch/auth.rc" \
@@ -72,5 +72,5 @@ else
       python3 -I "$here/remote_verdict.py" "$scratch/replay-exec.json" fixture
     fi
   fi
-  python3 -I "$here/verdict.py" bazel bazel-bin >> "$GITHUB_OUTPUT"
+  python3 -I "$here/verdict.py" bazel bazel-bin >>"$GITHUB_OUTPUT"
 fi
